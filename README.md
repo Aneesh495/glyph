@@ -16,7 +16,7 @@ source ──▶ lexer ──▶ parser ──▶ typed AST ──▶ HIR ──
 
 ### Prerequisites
 - OCaml 5.2+ (tested on OCaml 5.5)
-- [OPAM](https://opam.ocaml.org/) & [Dune](https://dune.build/) (>= 3.7)
+- [OPAM](https://opam.ocaml.org/) & [Dune](https://dune.build/) (>= 3.14)
 
 ```bash
 # 1. Setup local environment
@@ -32,6 +32,11 @@ dune runtest
 
 # 4. Run automated verification suite
 bash scripts/verify.sh
+
+# 5. Install into a temporary prefix and run the installed CLI
+prefix="$(mktemp -d)"
+dune install --prefix "$prefix" glyph
+"$prefix/bin/glyph" run examples/fib.gl  # 55
 ```
 
 ---
