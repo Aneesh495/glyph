@@ -33,3 +33,12 @@ jobs:
 
       - name: Run verification script
         run: bash scripts/verify.sh
+
+      - name: Run the installed compiler outside the checkout
+        shell: bash
+        run: |
+          prefix="$(mktemp -d)"
+          opam exec -- dune install --prefix "$prefix" glyph
+          cd "$RUNNER_TEMP"
+          test "$("$prefix/bin/glyph" --version)" = 0.1.0
+          test "$("$prefix/bin/glyph" run "$GITHUB_WORKSPACE/examples/fib.gl")" = 55
