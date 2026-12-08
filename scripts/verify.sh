@@ -96,7 +96,9 @@ else
 fi
 
 # compile & disasm
-TMP_GBC=$(mktemp /tmp/glyph_verify_XXXXXX.gbc)
+TMP_GBC_DIR=$(mktemp -d "${TMPDIR:-/tmp}/glyph_verify.XXXXXX")
+trap 'rm -rf "$TMP_GBC_DIR"' EXIT
+TMP_GBC="$TMP_GBC_DIR/fib.gbc"
 if "$BIN" compile examples/fib.gl -o "$TMP_GBC" >/dev/null 2>&1; then
   record_gate 8 "glyph compile produces valid bytecode" 0
 else
@@ -115,7 +117,6 @@ if [ "$GBC_OUT" = "55" ]; then
 else
   record_gate 10 "glyph run executes compiled .gbc chunk to 55" 1
 fi
-rm -f "$TMP_GBC"
 
 echo ""
 echo "--- Step 5: Negative Diagnostics & Exit Code Enforcement ---"
