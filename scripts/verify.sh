@@ -153,10 +153,20 @@ sha256_cmd() {
   fi
 }
 
-echo "Binary SHA-256:       $(sha256_cmd "$BIN")  ($BIN)"
-echo "fib.gl SHA-256:       $(sha256_cmd examples/fib.gl)  (examples/fib.gl)"
-echo "ackermann.gl SHA-256: $(sha256_cmd examples/ackermann.gl)  (examples/ackermann.gl)"
-echo "list_map.gl SHA-256:  $(sha256_cmd examples/list_map.gl)  (examples/list_map.gl)"
+print_sha256() {
+  local label="$1" file="$2" fingerprint
+  if ! fingerprint="$(sha256_cmd "$file")" ||
+     [[ ! "$fingerprint" =~ ^[0-9a-fA-F]{64}$ ]]; then
+    printf 'Unable to verify SHA-256 for %s\n' "$file" >&2
+    return 1
+  fi
+  printf '%-21s %s  (%s)\n' "$label:" "$fingerprint" "$file"
+}
+
+print_sha256 "Binary SHA-256" "$BIN"
+print_sha256 "fib.gl SHA-256" examples/fib.gl
+print_sha256 "ackermann.gl SHA-256" examples/ackermann.gl
+print_sha256 "list_map.gl SHA-256" examples/list_map.gl
 
 echo ""
 echo "=========================================================="
