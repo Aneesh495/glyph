@@ -135,7 +135,7 @@ check_negative() {
 
 check_negative 11 "glyph typecheck rejects the type mismatch" '[E0001]' typecheck test/fixtures/type_error.gl
 check_negative 12 "glyph compile rejects the type mismatch" '[E0001]' compile test/fixtures/type_error.gl
-check_negative 13 "glyph run reports a match failure" 'Runtime error: match failure' run test/fixtures/match_fail.gl
+check_negative 13 "glyph run reports a match failure" 'Runtime error: abort: match failure' run test/fixtures/match_fail.gl
 
 echo ""
 echo "--- Step 6: Artifact Fingerprints & SHA-256 ---"

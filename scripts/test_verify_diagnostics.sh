@@ -16,7 +16,7 @@ case "$1:$2" in
     else echo 'unrelated file read failure' >&2; fi
     exit 1;;
   run:test/fixtures/match_fail.gl)
-    if [[ "$FAKE_DIAGNOSTICS" = exact ]]; then echo 'Runtime error: match failure' >&2
+    if [[ "$FAKE_DIAGNOSTICS" = exact ]]; then echo 'Runtime error: abort: match failure' >&2
     else echo 'unrelated file read failure' >&2; fi
     exit 1;;
   run:examples/ackermann.gl) echo 61;;
