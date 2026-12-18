@@ -120,26 +120,22 @@ fi
 
 echo ""
 echo "--- Step 5: Negative Diagnostics & Exit Code Enforcement ---"
-# typecheck error
-if "$BIN" typecheck test/fixtures/type_error.gl >/dev/null 2>&1; then
-  record_gate 11 "glyph typecheck rejects type errors with non-zero exit" 1
-else
-  record_gate 11 "glyph typecheck rejects type errors with non-zero exit" 0
-fi
+check_negative() {
+  local num="$1" label="$2" expected="$3" error="$TMP_GBC_DIR/negative.log" rc=0
+  shift 3
+  "$BIN" "$@" > /dev/null 2> "$error" || rc=$?
+  if (( rc > 0 && rc < 126 )) && grep -Fq -- "$expected" "$error"; then
+    record_gate "$num" "$label" 0
+  else
+    printf 'Expected diagnostic %s (exit %s)\n' "$expected" "$rc" >&2
+    cat "$error" >&2
+    record_gate "$num" "$label" 1
+  fi
+}
 
-# compile error
-if "$BIN" compile test/fixtures/type_error.gl >/dev/null 2>&1; then
-  record_gate 12 "glyph compile rejects type errors with non-zero exit" 1
-else
-  record_gate 12 "glyph compile rejects type errors with non-zero exit" 0
-fi
-
-# runtime error on match failure
-if "$BIN" run test/fixtures/match_fail.gl >/dev/null 2>&1; then
-  record_gate 13 "glyph run match failure aborts with non-zero exit" 1
-else
-  record_gate 13 "glyph run match failure aborts with non-zero exit" 0
-fi
+check_negative 11 "glyph typecheck rejects the type mismatch" '[E0001]' typecheck test/fixtures/type_error.gl
+check_negative 12 "glyph compile rejects the type mismatch" '[E0001]' compile test/fixtures/type_error.gl
+check_negative 13 "glyph run reports a match failure" 'Runtime error: match failure' run test/fixtures/match_fail.gl
 
 echo ""
 echo "--- Step 6: Artifact Fingerprints & SHA-256 ---"

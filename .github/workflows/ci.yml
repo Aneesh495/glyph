@@ -34,6 +34,9 @@ jobs:
       - name: Run verification script
         run: bash scripts/verify.sh
 
+      - name: Reject unrelated failures in negative controls
+        run: bash scripts/test_verify_diagnostics.sh
+
       - name: Reject failed artifact fingerprints
         run: bash scripts/test_verify_fingerprints.sh
 
