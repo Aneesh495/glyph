@@ -55,29 +55,20 @@ fi
 
 echo ""
 echo "--- Step 3: Canonical Examples Execution ---"
-FIB_OUT=$("$BIN" run examples/fib.gl | tr -d '\r\n')
-if [ "$FIB_OUT" = "55" ]; then
-  record_gate 3 "examples/fib.gl executes to 55" 0
-else
-  echo "Expected 55, got: $FIB_OUT"
-  record_gate 3 "examples/fib.gl executes to 55" 1
-fi
+check_result() {
+  local num="$1" label="$2" expected="$3" input="$4" output status=0
+  output=$("$BIN" run "$input" | tr -d '\r\n') || status=$?
+  if (( status == 0 )) && [[ "$output" == "$expected" ]]; then
+    record_gate "$num" "$label" 0
+  else
+    printf 'Expected %s from %s, got %s (exit %s)\n' "$expected" "$input" "$output" "$status" >&2
+    record_gate "$num" "$label" 1
+  fi
+}
 
-ACK_OUT=$("$BIN" run examples/ackermann.gl | tr -d '\r\n')
-if [ "$ACK_OUT" = "61" ]; then
-  record_gate 4 "examples/ackermann.gl executes to 61" 0
-else
-  echo "Expected 61, got: $ACK_OUT"
-  record_gate 4 "examples/ackermann.gl executes to 61" 1
-fi
-
-MAP_OUT=$("$BIN" run examples/list_map.gl | tr -d '\r\n')
-if [ "$MAP_OUT" = "30" ]; then
-  record_gate 5 "examples/list_map.gl executes to 30" 0
-else
-  echo "Expected 30, got: $MAP_OUT"
-  record_gate 5 "examples/list_map.gl executes to 30" 1
-fi
+check_result 3 "examples/fib.gl executes to 55" 55 examples/fib.gl
+check_result 4 "examples/ackermann.gl executes to 61" 61 examples/ackermann.gl
+check_result 5 "examples/list_map.gl executes to 30" 30 examples/list_map.gl
 
 echo ""
 echo "--- Step 4: CLI Commands Subcommand Matrix ---"
@@ -111,12 +102,7 @@ else
   record_gate 9 "glyph disasm dumps bytecode disassembly" 1
 fi
 
-GBC_OUT=$("$BIN" run "$TMP_GBC" | tr -d '\r\n')
-if [ "$GBC_OUT" = "55" ]; then
-  record_gate 10 "glyph run executes compiled .gbc chunk to 55" 0
-else
-  record_gate 10 "glyph run executes compiled .gbc chunk to 55" 1
-fi
+check_result 10 "glyph run executes compiled .gbc chunk to 55" 55 "$TMP_GBC"
 
 echo ""
 echo "--- Step 5: Negative Diagnostics & Exit Code Enforcement ---"

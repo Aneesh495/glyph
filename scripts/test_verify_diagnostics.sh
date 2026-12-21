@@ -12,13 +12,20 @@ cat > "$scratch/_build/default/bin/glyph_cli.exe" <<'STUB'
 #!/usr/bin/env bash
 case "$1:$2" in
   typecheck:test/fixtures/type_error.gl|compile:test/fixtures/type_error.gl)
-    if [[ "$FAKE_DIAGNOSTICS" = exact ]]; then echo '[E0001] error: type mismatch' >&2
+    if [[ "$FAKE_DIAGNOSTICS" != unrelated ]]; then echo '[E0001] error: type mismatch' >&2
     else echo 'unrelated file read failure' >&2; fi
     exit 1;;
   run:test/fixtures/match_fail.gl)
-    if [[ "$FAKE_DIAGNOSTICS" = exact ]]; then echo 'Runtime error: abort: match failure' >&2
+    if [[ "$FAKE_DIAGNOSTICS" != unrelated ]]; then echo 'Runtime error: abort: match failure' >&2
     else echo 'unrelated file read failure' >&2; fi
     exit 1;;
+  run:examples/fib.gl)
+    echo 55
+    if [[ "$FAKE_DIAGNOSTICS" = example_fail ]]; then
+      echo 'intentional execution failure' >&2
+      exit 9
+    fi
+    exit 0;;
   run:examples/ackermann.gl) echo 61;;
   run:examples/list_map.gl) echo 30;;
   run:*) echo 55;;
@@ -39,3 +46,13 @@ grep -q '3 GATES FAILED' "$scratch/bad"
 run exact > "$scratch/good"
 grep -q 'ALL VERIFICATION GATES PASSED' "$scratch/good"
 printf 'Positive and negative diagnostic controls passed.\n'
+
+if run example_fail > "$scratch/example_fail" 2>&1; then
+  cat "$scratch/example_fail" >&2
+  echo 'Verifier passed an example process that exited unsuccessfully' >&2
+  exit 1
+fi
+grep -q 'intentional execution failure' "$scratch/example_fail"
+grep -Eq 'Gate 3 +: \[FAIL\]' "$scratch/example_fail"
+grep -Eq 'Gate 4 +: \[PASS\]' "$scratch/example_fail"
+grep -q '1 GATES FAILED' "$scratch/example_fail"
