@@ -57,7 +57,10 @@ echo ""
 echo "--- Step 3: Canonical Examples Execution ---"
 check_result() {
   local num="$1" label="$2" expected="$3" input="$4" output status=0
-  output=$("$BIN" run "$input" | tr -d '\r\n') || status=$?
+  output=$("$BIN" run "$input") || status=$?
+  # Preserve interior line breaks; 5 followed by 5 is not the value 55.
+  # Command substitution removes trailing LF. Allow the CR in CRLF as well.
+  output=${output%$'\r'}
   if (( status == 0 )) && [[ "$output" == "$expected" ]]; then
     record_gate "$num" "$label" 0
   else
