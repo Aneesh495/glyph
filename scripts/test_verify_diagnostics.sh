@@ -20,6 +20,14 @@ case "$1:$2" in
     else echo 'unrelated file read failure' >&2; fi
     exit 1;;
   run:examples/fib.gl)
+    if [[ "$FAKE_DIAGNOSTICS" = split_output ]]; then
+      printf '5\n5\n'
+      exit 0
+    fi
+    if [[ "$FAKE_DIAGNOSTICS" = crlf ]]; then
+      printf '55\r\n'
+      exit 0
+    fi
     echo 55
     if [[ "$FAKE_DIAGNOSTICS" = example_fail ]]; then
       echo 'intentional execution failure' >&2
@@ -56,3 +64,15 @@ grep -q 'intentional execution failure' "$scratch/example_fail"
 grep -Eq 'Gate 3 +: \[FAIL\]' "$scratch/example_fail"
 grep -Eq 'Gate 4 +: \[PASS\]' "$scratch/example_fail"
 grep -q '1 GATES FAILED' "$scratch/example_fail"
+
+if run split_output > "$scratch/split_output" 2>&1; then
+  cat "$scratch/split_output" >&2
+  echo 'Verifier accepted two separate outputs as one canonical value' >&2
+  exit 1
+fi
+grep -Eq 'Gate 3 +: \[FAIL\]' "$scratch/split_output"
+grep -Eq 'Gate 4 +: \[PASS\]' "$scratch/split_output"
+grep -q '1 GATES FAILED' "$scratch/split_output"
+
+run crlf > "$scratch/crlf"
+grep -q 'ALL VERIFICATION GATES PASSED' "$scratch/crlf"
