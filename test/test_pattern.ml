@@ -45,9 +45,39 @@ let test_exhaustiveness () =
   check bool "exhaustive with A and B" true (Pattern.is_exhaustive ~universe:u [ arm_a; arm_b ]);
   check bool "not exhaustive with only A" false (Pattern.is_exhaustive ~universe:u [ arm_a ])
 
+let test_alias_wildcard_in_literal_cases () =
+  let span = Span.dummy in
+  let scrut = Ident.fresh "scrut" and alias = Ident.fresh "alias" in
+  let arm pat body =
+    { Hir.arm_pat = pat; arm_guard = None; arm_body = body; arm_span = span }
+  in
+  let zero = arm (Hir.Pat_lit (Hir.Lit_int 0, span))
+      (Hir.Atom (Hir.Atom_lit (Hir.Lit_int 99), span)) in
+  let fallback = arm (Hir.Pat_as (Hir.Pat_any span, alias, span))
+      (Hir.Atom (Hir.Atom_var alias, span)) in
+  let binds_alias = function
+    | Hir.Let (bound, Hir.Atom (Hir.Atom_var value, _),
+               Hir.Atom (Hir.Atom_var result, _), _) ->
+        Ident.equal bound alias && Ident.equal value scrut && Ident.equal result alias
+    | _ -> false
+  in
+  (match Pattern.compile_match ~scrutinee:(Hir.Atom_var scrut)
+           [ zero; fallback ] ~span with
+  | Hir.Switch_lit (_, [ (_, Hir.Atom (Hir.Atom_lit (Hir.Lit_int 99), _)) ],
+                     Some default, _) ->
+      check bool "default wildcard keeps alias" true (binds_alias default)
+  | _ -> fail "expected literal and default decision branches");
+  (match Pattern.compile_match ~scrutinee:(Hir.Atom_var scrut)
+           [ fallback; zero ] ~span with
+  | Hir.Switch_lit (_, [ (_, branch) ], Some default, _) ->
+      check bool "first wildcard keeps alias inside selected branch" true (binds_alias branch);
+      check bool "first wildcard keeps alias in default" true (binds_alias default)
+  | _ -> fail "expected wildcard/literal branches")
+
 let tests =
   [
     ("switch_lit", `Quick, test_switch_lit);
     ("switch_ctor", `Quick, test_switch_ctor);
     ("exhaustiveness", `Quick, test_exhaustiveness);
+    ("alias_wildcard", `Quick, test_alias_wildcard_in_literal_cases);
   ]
