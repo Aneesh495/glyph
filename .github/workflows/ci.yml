@@ -48,3 +48,6 @@ jobs:
           cd "$RUNNER_TEMP"
           test "$("$prefix/bin/glyph" --version)" = 0.1.0
           test "$("$prefix/bin/glyph" run "$GITHUB_WORKSPACE/examples/fib.gl")" = 55
+
+      - name: Verify offline categorical coverage command
+        run: opam exec -- bash study/coverage/verify-cli.sh

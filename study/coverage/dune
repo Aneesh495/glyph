@@ -6,3 +6,8 @@
  (name test_finite_coverage)
  (modules test_finite_coverage)
  (libraries finite_coverage))
+
+(executable
+ (name coverage_cli)
+ (modules coverage_cli)
+ (libraries finite_coverage))
