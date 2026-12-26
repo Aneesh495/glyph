@@ -26,3 +26,15 @@ type verification = Verified of int | Rejected of string | Inconclusive of int
     The producer's work field is informative, not a correctness claim. *)
 val verify : dims:int list -> patterns:box list -> report:report ->
   budget:int -> verification
+
+
+type optimization =
+  | Compacted of { report : report; before : int; after : int; optimization_work : int }
+  | Compact_unknown of int
+  | Compact_rejected of string
+
+(** Verify the supplied report, merge compatible boxes to a deterministic
+    fixed point, and independently verify the compressed result. The
+    budget includes both checks and all attempted merges. *)
+val coalesce : dims:int list -> patterns:box list -> report:report ->
+  budget:int -> optimization

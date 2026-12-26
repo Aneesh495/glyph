@@ -98,3 +98,35 @@ let () =
   end;
   assert (rejected (verify ~dims:[3;3] ~patterns:rows ~report ~budget:100000));
   Printf.printf "verified %d detached reports and rejected explicit false claims\n" !cases
+
+
+let () =
+  let dims = [2;3] in
+  let patterns = List.concat_map (fun a ->
+    List.init 8 (fun b -> [a;b])) (List.init 4 Fun.id) in
+  let changed = ref 0 in
+  let cases = ref 0 in
+  List.iter (fun a -> List.iter (fun b -> List.iter (fun c ->
+    let rows = [a;b;c] in
+    let report = produced dims rows in
+    match coalesce ~dims ~patterns:rows ~report ~budget:100000 with
+    | Compacted optimized ->
+        assert (optimized.after <= optimized.before);
+        if optimized.after < optimized.before then incr changed;
+        assert (match coalesce ~dims ~patterns:rows ~report:optimized.report ~budget:100000 with
+          Compacted again -> again.report = optimized.report
+          | _ -> false);
+        List.iter (fun point ->
+          List.iter2 (fun original revised ->
+            assert (List.exists (fun b -> satisfies b point) original.pieces =
+              List.exists (fun b -> satisfies b point) revised.pieces))
+            report.rows optimized.report.rows;
+          assert (List.exists (fun b -> satisfies b point) report.uncovered =
+            List.exists (fun b -> satisfies b point) optimized.report.uncovered))
+          (points dims);
+        assert (match coalesce ~dims ~patterns:rows ~report ~budget:(optimized.optimization_work-1) with
+          Compact_unknown _ -> true | _ -> false);
+        incr cases
+    | _ -> failwith "unexpected compaction result") patterns) patterns) patterns;
+  assert (!cases = 32768 && !changed = 3456);
+  Printf.printf "coalesced %d matrices, reduced piece count in %d\n" !cases !changed
