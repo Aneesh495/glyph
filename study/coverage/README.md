@@ -56,3 +56,13 @@ A closed-form eight-dimensional control checks all 16,777,216 abstract
 points by exact volume and independently checked compressed boxes, not by
 claiming actual language exhaustiveness. An overlapping 5D control is also
 checked by direct finite enumeration.
+
+## Standalone source package
+
+`bash study/coverage/verify-package.sh` writes a deterministic source archive
+with an explicit 13-input manifest and derived minimal Dune project. It
+extracts the sources outside the checkout, builds and runs the standalone
+native OCaml checks, exercises the relocated CLI, repacks the extracted
+sources and compares exact bytes. The archive contains the mathematical
+study rather than the actual compiler or VM. No external dependency is
+needed beyond OCaml and Dune installed for the study.
