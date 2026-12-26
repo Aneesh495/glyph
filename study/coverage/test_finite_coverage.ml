@@ -130,3 +130,38 @@ let () =
     | _ -> failwith "unexpected compaction result") patterns) patterns) patterns;
   assert (!cases = 32768 && !changed = 3456);
   Printf.printf "coalesced %d matrices, reduced piece count in %d\n" !cases !changed
+
+
+let bytes_of e = match encode_envelope e with
+  | Some bytes -> bytes | None -> failwith "invalid test envelope"
+
+let () =
+  let dims = [2;3] in
+  let patterns = List.concat_map (fun a ->
+    List.init 8 (fun b -> [a;b])) (List.init 4 Fun.id) in
+  let cases = ref 0 in
+  List.iter (fun a -> List.iter (fun b ->
+    let rows = [a;b] in
+    let report = produced dims rows in
+    let bytes = bytes_of {dims;patterns=rows;report} in
+    let decoded = match decode_envelope bytes with
+      | Some e -> e | None -> failwith "valid envelope rejected" in
+    assert (Bytes.equal bytes (bytes_of decoded));
+    assert (match replay_envelope bytes ~budget:100000 with Verified _ -> true | _ -> false);
+    assert (match replay_envelope bytes ~budget:0 with Inconclusive _ -> true | _ -> false);
+    incr cases) patterns) patterns;
+  assert (!cases = 1024);
+  let rows = [[1;7]; [3;7]] in
+  let report = produced dims rows in
+  let bytes = bytes_of {dims;patterns=rows;report} in
+  for i = 0 to Bytes.length bytes - 1 do
+    assert (decode_envelope (Bytes.sub bytes 0 i) = None)
+  done;
+  assert (decode_envelope (Bytes.cat bytes (Bytes.of_string "x")) = None);
+  let invalid = Bytes.copy bytes in
+  Bytes.set invalid 0 'X';
+  assert (decode_envelope invalid = None);
+  let forged = {report with uncovered_count = Int64.succ report.uncovered_count} in
+  assert (rejected (replay_envelope (bytes_of {dims;patterns=rows;report=forged}) ~budget:100000));
+  assert (rejected (replay_envelope (bytes_of {dims;patterns=[[2;7];[3;7]];report}) ~budget:100000));
+  Printf.printf "round-tripped and independently replayed %d canonical envelopes\n" !cases

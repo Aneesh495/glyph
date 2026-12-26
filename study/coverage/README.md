@@ -33,3 +33,11 @@ a fixed point, not a claim of globally minimum cover. The shared work budget
 includes both verifications and every attempted merge. A separate exhaustive
 2×3 study compares every owned and uncovered point on 32,768 matrices and
 checks idempotence and exact cutoff. 3,456 matrices produce a shorter cover.
+
+GCP1 is a bounded deterministic binary envelope binding the universe, ordered
+patterns, all owned and uncovered boxes, counts and first witnesses. Each
+group is canonically sorted; decode rejects incomplete or noncanonical
+envelopes. Decoding is never proof: `replay_envelope` independently verifies
+containment, disjointness, ownership and total volume against the embedded
+patterns. The native suite round-trips and replays 1,024 distinct matrices,
+rejects truncation, trailing bytes, changed pattern and wrong ownership.

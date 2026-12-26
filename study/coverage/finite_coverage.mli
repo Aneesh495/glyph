@@ -38,3 +38,12 @@ type optimization =
     budget includes both checks and all attempted merges. *)
 val coalesce : dims:int list -> patterns:box list -> report:report ->
   budget:int -> optimization
+
+
+type envelope = { dims : int list; patterns : box list; report : report }
+
+(** Canonical bounded GCP1 encoding. Piece order is canonicalized; input
+    pattern order is preserved. Structural encoding is not correctness. *)
+val encode_envelope : envelope -> bytes option
+val decode_envelope : bytes -> envelope option
+val replay_envelope : bytes -> budget:int -> verification

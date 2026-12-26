@@ -263,3 +263,106 @@ let coalesce ~dims ~patterns ~report ~budget =
         | Inconclusive n -> Compact_unknown (!work + n)
         | Rejected why -> Compact_rejected why
       with Exhausted -> Compact_unknown !work
+
+
+(** Deterministic detached mathematical certificates. *)
+type envelope = { dims : int list; patterns : box list; report : report }
+
+let max_envelope_bytes = 100000
+exception Bad_encoding
+
+let encode_envelope e =
+  match universe e.dims with
+  | None -> None
+  | Some full ->
+      let valid_piece piece =
+        valid_row full piece && List.for_all (fun mask -> mask > 0) piece in
+      let valid_point = function
+        | None -> true
+        | Some p -> List.length p = List.length e.dims &&
+                    List.for_all2 (fun v d -> v >= 0 && v < d) p e.dims in
+      let groups = List.map (fun row -> row.pieces, row.owned, row.witness) e.report.rows @
+                   [e.report.uncovered, e.report.uncovered_count, e.report.uncovered_witness] in
+      let valid_group (pieces,count,point) =
+        List.length pieces <= 4096 && List.for_all valid_piece pieces &&
+        count >= 0L && count <= volume full && valid_point point in
+      let pieces = List.fold_left (fun n (p,_,_) -> n + List.length p) 0 groups in
+      if List.length e.patterns > 256 || List.length e.patterns <> List.length e.report.rows ||
+         not (List.for_all (valid_row full) e.patterns) ||
+         not (List.for_all valid_group groups) || pieces > 8192 || e.report.work < 0
+      then None else
+        let b = Buffer.create 256 in
+        let u8 n = Buffer.add_char b (Char.chr n) in
+        let u16 n = u8 (n land 255); u8 (n lsr 8) in
+        let u64 n =
+          for i = 0 to 7 do
+            u8 (Int64.to_int (Int64.logand 255L (Int64.shift_right_logical n (8*i))))
+          done in
+        let masks = List.iter u8 in
+        let group (boxes,count,point) =
+          u16 (List.length boxes);
+          List.iter masks (List.sort compare boxes);
+          u64 count;
+          match point with None -> u8 0 | Some p -> u8 1; masks p in
+        Buffer.add_string b "GCP1";
+        u8 (List.length e.dims);
+        masks e.dims;
+        u16 (List.length e.patterns);
+        List.iter masks e.patterns;
+        List.iter group groups;
+        u64 (Int64.of_int e.report.work);
+        let data = Buffer.to_bytes b in
+        if Bytes.length data > max_envelope_bytes then None else Some data
+
+let decode_envelope data =
+  if Bytes.length data < 5 || Bytes.length data > max_envelope_bytes then None
+  else
+    let pos = ref 0 in
+    let u8 () =
+      if !pos >= Bytes.length data then raise Bad_encoding;
+      let x = Char.code (Bytes.get data !pos) in incr pos; x in
+    let u16 () = let lo = u8 () in let hi = u8 () in lo lor (hi lsl 8) in
+    let u64 () =
+      let value = ref 0L in
+      for i = 0 to 7 do
+        let x = u8 () in
+        value := Int64.logor !value (Int64.shift_left (Int64.of_int x) (8*i))
+      done;
+      !value in
+    try
+      if Bytes.sub_string data 0 4 <> "GCP1" then raise Bad_encoding;
+      pos := 4;
+      let dimensions = u8 () in
+      if dimensions < 1 || dimensions > 8 then raise Bad_encoding;
+      let masks () = List.init dimensions (fun _ -> u8 ()) in
+      let dims = masks () in
+      let n = u16 () in
+      if n > 256 then raise Bad_encoding;
+      let patterns = List.init n (fun _ -> masks ()) in
+      let seen = ref 0 in
+      let group () =
+        let count = u16 () in
+        seen := !seen + count;
+        if count > 4096 || !seen > 8192 then raise Bad_encoding;
+        let pieces = List.init count (fun _ -> masks ()) in
+        let owned = u64 () in
+        let witness = match u8 () with
+          | 0 -> None | 1 -> Some (masks ()) | _ -> raise Bad_encoding in
+        (pieces,owned,witness) in
+      let rows = List.init n (fun _ ->
+        let pieces,owned,witness = group () in {pieces;owned;witness}) in
+      let uncovered,uncovered_count,uncovered_witness = group () in
+      let work = u64 () in
+      if work < 0L || work > Int64.of_int max_int || !pos <> Bytes.length data
+      then raise Bad_encoding;
+      let report = {rows;uncovered;uncovered_count;uncovered_witness;work=Int64.to_int work} in
+      let e = {dims;patterns;report} in
+      match encode_envelope e with
+      | Some canonical when Bytes.equal canonical data -> Some e
+      | _ -> None
+    with Bad_encoding -> None
+
+let replay_envelope data ~budget =
+  match decode_envelope data with
+  | None -> Rejected "invalid canonical GCP1 envelope"
+  | Some e -> verify ~dims:e.dims ~patterns:e.patterns ~report:e.report ~budget
