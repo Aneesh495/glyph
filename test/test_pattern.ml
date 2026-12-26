@@ -74,10 +74,38 @@ let test_alias_wildcard_in_literal_cases () =
       check bool "first wildcard keeps alias in default" true (binds_alias default)
   | _ -> fail "expected wildcard/literal branches")
 
+let test_alias_wildcard_in_structured_cases () =
+  let span = Span.dummy in
+  let scrut = Ident.fresh "scrut" and alias = Ident.fresh "alias" in
+  let arm pat =
+    { Hir.arm_pat = pat; arm_guard = None;
+      arm_body = Hir.Atom (Hir.Atom_var alias, span); arm_span = span }
+  in
+  let fallback = arm (Hir.Pat_as (Hir.Pat_any span, alias, span)) in
+  let ctor = { Hir.ctor_name = Ident.Intern.intern "A"; ctor_tag = 0;
+               ctor_arity = 1; ctor_type = None } in
+  let rec keeps_alias = function
+    | Hir.Let (bound, Hir.Atom (Hir.Atom_var value, _), _, _)
+      when Ident.equal bound alias && Ident.equal value scrut -> true
+    | Hir.Let (_, _, body, _) -> keeps_alias body
+    | _ -> false
+  in
+  (match Pattern.compile_match ~scrutinee:(Hir.Atom_var scrut)
+           [ fallback; arm (Hir.Pat_ctor (ctor, [ Hir.Pat_any span ], span)) ] ~span with
+  | Hir.Switch_ctor (_, [ (_, _, branch) ], Some default, _) ->
+      check bool "constructor branch keeps alias" true (keeps_alias branch);
+      check bool "constructor default keeps alias" true (keeps_alias default)
+  | _ -> fail "expected constructor branches");
+  let tuple = Hir.Pat_tuple ([ Hir.Pat_any span; Hir.Pat_any span ], span) in
+  check bool "tuple specialization keeps alias" true
+    (keeps_alias (Pattern.compile_match ~scrutinee:(Hir.Atom_var scrut)
+                    [ fallback; arm tuple ] ~span))
+
 let tests =
   [
     ("switch_lit", `Quick, test_switch_lit);
     ("switch_ctor", `Quick, test_switch_ctor);
     ("exhaustiveness", `Quick, test_exhaustiveness);
     ("alias_wildcard", `Quick, test_alias_wildcard_in_literal_cases);
+    ("alias_structured", `Quick, test_alias_wildcard_in_structured_cases);
   ]

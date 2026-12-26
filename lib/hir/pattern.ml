@@ -211,7 +211,7 @@ let specialize_ctor_occ (m : matrix) (c : ctor_info) (occ : occurrence) :
               let wilds =
                 List.init c.ctor_arity (fun _ -> Pat_any Span.dummy)
               in
-              Some { row with pats = wilds @ rest }
+              Some { row with pats = wilds @ rest; binds = add_as row.binds }
           | Pat_var (x, _) ->
               let wilds =
                 List.init c.ctor_arity (fun _ -> Pat_any Span.dummy)
@@ -238,7 +238,7 @@ let specialize_lit (m : matrix) (lit : lit) (occ : occurrence) : matrix =
           (match p0 with
           | Pat_lit (l, _) when lit_equal l lit ->
               Some { row with pats = rest; binds = add_as row.binds }
-          | Pat_any _ -> Some { row with pats = rest }
+          | Pat_any _ -> Some { row with pats = rest; binds = add_as row.binds }
           | Pat_var (x, _) ->
               Some
                 {
@@ -264,7 +264,7 @@ let specialize_tuple (m : matrix) (arity : int) (occ : occurrence) : matrix =
               Some { row with pats = ps @ rest; binds = add_as row.binds }
           | Pat_any _ ->
               let wilds = List.init arity (fun _ -> Pat_any Span.dummy) in
-              Some { row with pats = wilds @ rest }
+              Some { row with pats = wilds @ rest; binds = add_as row.binds }
           | Pat_var (x, _) ->
               let wilds = List.init arity (fun _ -> Pat_any Span.dummy) in
               Some
@@ -288,7 +288,7 @@ let default_matrix (m : matrix) (occ : occurrence) : matrix =
             List.fold_left (fun acc x -> (x, occ) :: acc) binds as_binds
           in
           (match p0 with
-          | Pat_any _ -> Some { row with pats = rest }
+          | Pat_any _ -> Some { row with pats = rest; binds = add_as row.binds }
           | Pat_var (x, _) ->
               Some
                 {
