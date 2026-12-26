@@ -51,3 +51,11 @@ jobs:
 
       - name: Verify offline categorical coverage command
         run: opam exec -- bash study/coverage/verify-cli.sh
+
+      - name: Verify reproducible standalone coverage source package
+        run: opam exec -- bash study/coverage/verify-package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: glyph-coverage-study-source
+          path: dist/glyph-coverage-study-source.tar.gz
+          if-no-files-found: error
