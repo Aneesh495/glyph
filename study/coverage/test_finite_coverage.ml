@@ -57,3 +57,44 @@ let () =
   assert (analyze ~dims:[2] ~patterns:[[4]] ~budget:10 = Invalid);
   assert (analyze ~dims:[0] ~patterns:[] ~budget:10 = Invalid);
   assert (analyze ~dims:[2] ~patterns:[[1]] ~budget:0 = Unknown 0)
+
+
+let produced dims patterns =
+  match analyze ~dims ~patterns ~budget:10000 with
+  | Complete r -> r | _ -> failwith "missing mathematical report"
+
+let rejected = function Rejected _ -> true | _ -> false
+
+let () =
+  let dims = [2;3] in
+  let patterns = List.concat_map (fun a ->
+    List.init 8 (fun b -> [a;b])) (List.init 4 Fun.id) in
+  let cases = ref 0 in
+  List.iter (fun a -> List.iter (fun b ->
+    let rows = [a;b] in
+    let report = produced dims rows in
+    begin match verify ~dims ~patterns:rows ~report ~budget:100000 with
+    | Verified n when n > 0 ->
+        assert (match verify ~dims ~patterns:rows ~report ~budget:(n-1)
+          with Inconclusive _ -> true | _ -> false)
+    | Verified _ -> ()
+    | _ -> failwith "independent verifier rejected valid result"
+    end;
+    let forged = { report with uncovered_count = Int64.succ report.uncovered_count } in
+    assert (rejected (verify ~dims ~patterns:rows ~report:forged ~budget:100000));
+    incr cases) patterns) patterns;
+  assert (!cases = 1024);
+  let rows = [[1;7]; [3;7]] in
+  let report = produced dims rows in
+  let certify report = verify ~dims ~patterns:rows ~report ~budget:100000 in
+  begin match report.rows with
+  | r :: s :: [] ->
+      assert (rejected (certify {report with rows = [{r with owned = 0L};s]}));
+      assert (rejected (certify {report with rows = [{r with witness = Some [1;0]};s]}));
+      assert (rejected (certify {report with rows = [{r with pieces = r.pieces @ r.pieces};s]}));
+      assert (rejected (certify {report with rows = [{owned = 0L; witness = None; pieces = []};s]}));
+      assert (rejected (certify {report with rows = [s;r]}))
+  | _ -> failwith "wrong report rows"
+  end;
+  assert (rejected (verify ~dims:[3;3] ~patterns:rows ~report ~budget:100000));
+  Printf.printf "verified %d detached reports and rejected explicit false claims\n" !cases

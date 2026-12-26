@@ -16,3 +16,13 @@ type outcome = Complete of report | Unknown of int | Invalid
     match, not sum of independently matched volumes. Unknown exposes no
     partial certificate. The budget counts box visits and emitted pieces. *)
 val analyze : dims:int list -> patterns:box list -> budget:int -> outcome
+
+
+type verification = Verified of int | Rejected of string | Inconclusive of int
+
+(** Independently check claimed ownership via containment, pairwise
+    disjointness, exact cardinality conservation and first witnesses.
+    No call to the symbolic producer, and no enumeration of product tuples.
+    The producer's work field is informative, not a correctness claim. *)
+val verify : dims:int list -> patterns:box list -> report:report ->
+  budget:int -> verification

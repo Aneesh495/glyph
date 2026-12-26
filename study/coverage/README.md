@@ -16,3 +16,12 @@ eight symbols; the symbolic partition cap is explicit.
 196,608 direct tuples on a 2×3 product. It independently checks ownership,
 witnesses, disjointness and residual coverage, including exact work cutoffs.
 This is a finite mathematical model, not a full language exhaustiveness claim.
+
+The detached `verify` routine does not run the producer. It independently
+validates every owned piece against its declared pattern and earlier rows,
+pairwise disjointness, count and first witness, uncovered pieces against all
+rows, and exact volume conservation across the finite universe. Disjoint
+subsets with total universe volume form a complete partition. A separate
+work budget bounds the check; exhaustion returns inconclusive. Tests cover
+1,024 independent reports and reject altered ownership, missing pieces,
+false witnesses, duplicates and changed universes.

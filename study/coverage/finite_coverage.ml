@@ -109,3 +109,90 @@ let analyze ~dims ~patterns ~budget =
           work = !work;
         }
       with Exhausted -> Unknown !work
+
+
+type verification = Verified of int | Rejected of string | Inconclusive of int
+
+exception Rejection of string
+
+(* Detached symbolic certificate checker. This deliberately does not call
+   analyze, subtract, intersection, volume, or witness. Disjointness and
+   exact total volume imply that no categorical product point is omitted. *)
+let verify ~dims ~patterns ~report ~budget =
+  let work = ref 0 in
+  let spend () =
+    if !work >= budget then raise Exhausted;
+    incr work
+  in
+  let reject why = raise (Rejection why) in
+  let ensure condition why = if not condition then reject why in
+  let full = match universe dims with Some x -> x | None -> [] in
+  let valid piece =
+    List.length piece = List.length full &&
+    List.for_all2 (fun mask cap -> mask > 0 && mask land cap = mask) piece full
+  in
+  let disjoint a b =
+    List.exists2 (fun x y -> x land y = 0) a b
+  in
+  let subset a b =
+    List.for_all2 (fun x y -> x land y = x) a b
+  in
+  let exact_size box =
+    List.fold_left (fun n mask ->
+      let cardinality = List.length (List.filter
+        (fun bit -> mask land (1 lsl bit) <> 0) (List.init 8 Fun.id)) in
+      Int64.mul n (Int64.of_int cardinality)) 1L box
+  in
+  let exact_group pieces =
+    List.fold_left (fun n box -> Int64.add n (exact_size box)) 0L pieces
+  in
+  let exact_first pieces =
+    let points = List.map (List.map (fun mask ->
+      List.find (fun bit -> mask land (1 lsl bit) <> 0) (List.init 8 Fun.id))) pieces in
+    match List.sort compare points with [] -> None | p :: _ -> Some p
+  in
+  try
+    ensure (full <> [] && budget >= 0 && List.length patterns <= 256)
+      "invalid universe or budget";
+    ensure (List.for_all (valid_row full) patterns) "invalid pattern";
+    ensure (List.length report.rows = List.length patterns) "row count mismatch";
+    let all_pieces = ref [] in
+    let earlier = ref [] in
+    let add piece =
+      spend ();
+      ensure (valid piece) "invalid piece";
+      List.iter (fun prior ->
+        spend ();
+        ensure (disjoint piece prior) "overlapping certificate pieces") !all_pieces;
+      all_pieces := piece :: !all_pieces
+    in
+    let check_group pieces count first =
+      ensure (exact_group pieces = count) "incorrect ownership count";
+      ensure (exact_first pieces = first) "incorrect first witness"
+    in
+    let piece_count = List.fold_left (fun n row -> n + List.length row.pieces)
+      (List.length report.uncovered) report.rows in
+    if piece_count > 8192 then raise Exhausted;
+    List.iter2 (fun pattern row ->
+      List.iter (fun p ->
+        add p;
+        spend ();
+        ensure (subset p pattern) "piece outside claimed owner";
+        List.iter (fun prior ->
+          spend ();
+          ensure (disjoint p prior) "piece matches earlier row") !earlier)
+        row.pieces;
+      check_group row.pieces row.owned row.witness;
+      earlier := pattern :: !earlier) patterns report.rows;
+    List.iter (fun p ->
+      add p;
+      List.iter (fun pattern ->
+        spend ();
+        ensure (disjoint p pattern) "uncovered piece matches a row") patterns)
+      report.uncovered;
+    check_group report.uncovered report.uncovered_count report.uncovered_witness;
+    ensure (exact_group !all_pieces = exact_size full) "incomplete product partition";
+    Verified !work
+  with
+  | Rejection why -> Rejected why
+  | Exhausted -> Inconclusive !work
