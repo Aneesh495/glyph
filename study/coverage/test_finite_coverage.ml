@@ -165,3 +165,32 @@ let () =
   assert (rejected (replay_envelope (bytes_of {dims;patterns=rows;report=forged}) ~budget:100000));
   assert (rejected (replay_envelope (bytes_of {dims;patterns=[[2;7];[3;7]];report}) ~budget:100000));
   Printf.printf "round-tripped and independently replayed %d canonical envelopes\n" !cases
+
+
+let int64_power base exponent =
+  let rec loop acc n =
+    if n = 0 then acc else loop (Int64.mul acc base) (n-1)
+  in loop 1L exponent
+
+let () =
+  let dims = List.init 8 (fun _ -> 8) in
+  let patterns = List.init 8 (fun i ->
+    List.init 8 (fun j -> if i = j then 1 else 255)) in
+  let report = produced dims patterns in
+  List.iteri (fun i row ->
+    assert (row.owned = Int64.mul (int64_power 7L i) (int64_power 8L (7-i))))
+    report.rows;
+  assert (report.uncovered_count = int64_power 7L 8);
+  let represented = List.fold_left (fun n row -> Int64.add n row.owned)
+    report.uncovered_count report.rows in
+  assert (represented = 16777216L);
+  let bytes = bytes_of {dims;patterns;report} in
+  assert (match replay_envelope bytes ~budget:100000 with Verified _ -> true | _ -> false);
+  let dense_dims = [4;4;4;4;4] in
+  let overlapping = List.init 12 (fun i ->
+    List.init 5 (fun j -> 1 + ((i * 5 + j * 3 + i * j * 2 + i * i) mod 15))) in
+  check dense_dims overlapping;
+  let dense = produced dense_dims overlapping in
+  assert (match coalesce ~dims:dense_dims ~patterns:overlapping ~report:dense ~budget:100000 with
+    Compacted r -> r.after <= r.before | _ -> false);
+  Printf.printf "scaling control: 16777216 abstract tuples, 8 first-match rows, exact count and verified replay\n"

@@ -41,3 +41,18 @@ envelopes. Decoding is never proof: `replay_envelope` independently verifies
 containment, disjointness, ownership and total volume against the embedded
 patterns. The native suite round-trips and replays 1,024 distinct matrices,
 rejects truncation, trailing bytes, changed pattern and wrong ownership.
+
+## Standalone native command and scale acceptance
+
+Build `dune build study/coverage/coverage_cli.exe`. `ANALYZE`, `PROVE`,
+`REPLAY` and `COMPACT` accept an explicit nonnegative work budget; the
+first two read GCI1 lines (header, comma-separated dimension sizes, then
+ordered mask rows), the latter two read canonical GCP1 hex. `PROVE` and
+`COMPACT` write only complete envelopes; exit 1 rejects a structurally
+valid false claim, exit 2 is invalid input, and exit 3 is inconclusive.
+The installed CLI is tested outside the checkout against an independently
+constructed 62-byte fixture, deterministic proof and compaction replay.
+A closed-form eight-dimensional control checks all 16,777,216 abstract
+points by exact volume and independently checked compressed boxes, not by
+claiming actual language exhaustiveness. An overlapping 5D control is also
+checked by direct finite enumeration.
