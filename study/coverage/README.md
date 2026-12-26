@@ -25,3 +25,11 @@ subsets with total universe volume form a complete partition. A separate
 work budget bounds the check; exhaustion returns inconclusive. Tests cover
 1,024 independent reports and reject altered ownership, missing pieces,
 false witnesses, duplicates and changed universes.
+
+`coalesce` verifies the original report, then repeatedly merges disjoint
+boxes that differ in one coordinate, and independently verifies the result.
+Lexical pair selection and sorted pieces are deterministic; the result is
+a fixed point, not a claim of globally minimum cover. The shared work budget
+includes both verifications and every attempted merge. A separate exhaustive
+2×3 study compares every owned and uncovered point on 32,768 matrices and
+checks idempotence and exact cutoff. 3,456 matrices produce a shorter cover.

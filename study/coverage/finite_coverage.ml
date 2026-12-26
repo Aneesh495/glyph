@@ -196,3 +196,70 @@ let verify ~dims ~patterns ~report ~budget =
   with
   | Rejection why -> Rejected why
   | Exhausted -> Inconclusive !work
+
+
+type optimization =
+  | Compacted of { report : report; before : int; after : int; optimization_work : int }
+  | Compact_unknown of int
+  | Compact_rejected of string
+
+(* Coalesce two disjoint pieces only when all coordinates but one agree.
+   Their union is then itself a Cartesian box. Use lexical pair selection
+   to make the result deterministic; this is a fixed point, not a claim
+   of globally minimum rectangle cover. *)
+let coalesce ~dims ~patterns ~report ~budget =
+  match verify ~dims ~patterns ~report ~budget with
+  | Rejected why -> Compact_rejected why
+  | Inconclusive n -> Compact_unknown n
+  | Verified initial ->
+      let work = ref initial in
+      let spend () =
+        if !work >= budget then raise Exhausted;
+        incr work
+      in
+      let combine a b =
+        let rec walk changed a b =
+          match a,b with
+          | [],[] -> if changed then Some [] else None
+          | x::xs,y::ys when x = y ->
+              Option.map (fun tail -> x::tail) (walk changed xs ys)
+          | x::xs,y::ys when not changed && x land y = 0 ->
+              Option.map (fun tail -> (x lor y)::tail) (walk true xs ys)
+          | _ -> None
+        in
+        walk false a b
+      in
+      let rec take_pair prefix = function
+        | [] -> None
+        | a::tail ->
+            let rec find between = function
+              | [] -> take_pair (a::prefix) tail
+              | b::rest ->
+                  spend ();
+                  match combine a b with
+                  | Some merged ->
+                      Some (merged :: List.rev_append prefix
+                        (List.rev_append between rest))
+                  | None -> find (b::between) rest
+            in
+            find [] tail
+      in
+      let rec fixed pieces =
+        let pieces = List.sort compare pieces in
+        match take_pair [] pieces with
+        | None -> pieces
+        | Some merged -> fixed merged
+      in
+      let number r = List.fold_left (fun n row -> n + List.length row.pieces)
+        (List.length r.uncovered) r.rows in
+      try
+        let updated = {report with
+          rows = List.map (fun row -> {row with pieces = fixed row.pieces}) report.rows;
+          uncovered = fixed report.uncovered} in
+        match verify ~dims ~patterns ~report:updated ~budget:(budget - !work) with
+        | Verified n -> Compacted {
+            report = updated; before = number report; after = number updated;
+            optimization_work = !work + n }
+        | Inconclusive n -> Compact_unknown (!work + n)
+        | Rejected why -> Compact_rejected why
+      with Exhausted -> Compact_unknown !work
