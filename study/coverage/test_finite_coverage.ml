@@ -92,7 +92,7 @@ let () =
       assert (rejected (certify {report with rows = [{r with owned = 0L};s]}));
       assert (rejected (certify {report with rows = [{r with witness = Some [1;0]};s]}));
       assert (rejected (certify {report with rows = [{r with pieces = r.pieces @ r.pieces};s]}));
-      assert (rejected (certify {report with rows = [{r with owned = 0L; witness = None; pieces = []};s]}));
+      assert (rejected (certify {report with rows = [{owned = 0L; witness = None; pieces = []};s]}));
       assert (rejected (certify {report with rows = [s;r]}))
   | _ -> failwith "wrong report rows"
   end;
