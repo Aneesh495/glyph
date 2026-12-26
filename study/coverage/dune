@@ -1,0 +1,8 @@
+(library
+ (name finite_coverage)
+ (modules finite_coverage))
+
+(test
+ (name test_finite_coverage)
+ (modules test_finite_coverage)
+ (libraries finite_coverage))

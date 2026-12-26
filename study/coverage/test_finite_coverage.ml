@@ -1,0 +1,59 @@
+open Finite_coverage
+
+let satisfies pattern point =
+  List.for_all2 (fun mask symbol -> mask land (1 lsl symbol) <> 0)
+    pattern point
+
+let rec points = function
+  | [] -> [[]]
+  | d :: rest ->
+      List.concat_map (fun v -> List.map (fun tail -> v :: tail) (points rest))
+        (List.init d Fun.id)
+
+let first = function [] -> None | x :: _ -> Some x
+
+let check dims patterns =
+  let all = points dims in
+  let rec oracle remaining rows =
+    match rows with
+    | [] -> ([], remaining)
+    | p :: rest ->
+        let owned, left = List.partition (satisfies p) remaining in
+        let tail, residual = oracle left rest in
+        (owned :: tail, residual)
+  in
+  let expected, remainder = oracle all patterns in
+  match analyze ~dims ~patterns ~budget:10000 with
+  | Complete report ->
+      assert (List.length report.rows = List.length expected);
+      List.iter2 (fun row points ->
+        assert (row.owned = Int64.of_int (List.length points));
+        assert (row.witness = first points);
+        List.iter (fun p ->
+          let n = List.length (List.filter (fun b -> satisfies b p) row.pieces) in
+          assert (n = if List.mem p points then 1 else 0)) all)
+        report.rows expected;
+      assert (report.uncovered_count = Int64.of_int (List.length remainder));
+      assert (report.uncovered_witness = first remainder);
+      List.iter (fun p ->
+        let n = List.length (List.filter (fun b -> satisfies b p) report.uncovered) in
+        assert (n = if List.mem p remainder then 1 else 0)) all;
+      if report.work > 0 then
+        assert (match analyze ~dims ~patterns ~budget:(report.work - 1)
+          with Unknown _ -> true | _ -> false)
+  | _ -> failwith "unexpected incomplete mathematical result"
+
+let () =
+  let patterns = List.concat_map (fun a ->
+    List.init 8 (fun b -> [a;b])) (List.init 4 Fun.id) in
+  let cases = ref 0 in
+  List.iter (fun a -> List.iter (fun b -> List.iter (fun c ->
+    check [2;3] [a;b;c]; incr cases) patterns) patterns) patterns;
+  assert (!cases = 32768);
+  Printf.printf "matched %d ordered matrices and %d direct tuples\n" !cases (!cases * 6);
+  check [2;2;2] [[1;3;3]; [3;1;3]; [3;3;1]];
+  let large = analyze ~dims:[8;8;8;8;8;8;8;8] ~patterns:[] ~budget:0 in
+  assert (match large with Complete r -> r.uncovered_count = 16777216L | _ -> false);
+  assert (analyze ~dims:[2] ~patterns:[[4]] ~budget:10 = Invalid);
+  assert (analyze ~dims:[0] ~patterns:[] ~budget:10 = Invalid);
+  assert (analyze ~dims:[2] ~patterns:[[1]] ~budget:0 = Unknown 0)

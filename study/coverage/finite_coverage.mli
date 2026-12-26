@@ -1,0 +1,18 @@
+(** Exact, bounded symbolic coverage of finite categorical products. *)
+
+type box = int list
+type row = { owned : int64; witness : int list option; pieces : box list }
+type report = {
+  rows : row list;
+  uncovered : box list;
+  uncovered_count : int64;
+  uncovered_witness : int list option;
+  work : int;
+}
+type outcome = Complete of report | Unknown of int | Invalid
+
+(** Each dimension has one to eight symbols; a row is one bit mask per
+    dimension. A zero mask denotes an empty pattern. Ownership is first
+    match, not sum of independently matched volumes. Unknown exposes no
+    partial certificate. The budget counts box visits and emitted pieces. *)
+val analyze : dims:int list -> patterns:box list -> budget:int -> outcome
