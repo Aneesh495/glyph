@@ -22,6 +22,9 @@ type row = {
   binds : (Ident.t * Ident.t) list;
   (** [(user_name, occurrence_temp)] assignments to emit before the body. *)
   body : expr;
+  guard : expr option;
+  arm_id : int;
+  (** Shared by every alternative expanded from one source arm. *)
   span : Span.t;
 }
 
@@ -398,9 +401,23 @@ let rec compile ~(occs : occurrence list) (m : matrix) (span : Span.t) : expr
   let m = expand_matrix m in
   match m with
   | [] -> Fail_match span
-  | row :: _ when row.pats = [] ->
-      (* Success: emit binders then body. *)
-      emit_binds row.span row.binds row.body
+  | row :: rest when row.pats = [] ->
+      let selected = emit_binds row.span row.binds row.body in
+      (match row.guard with
+      | None -> selected
+      | Some guard ->
+          (* Evaluate the guard exactly once, after structural matching.
+             Its pattern bindings are scoped to the guard and selected body.
+             Failure resumes later source arms, not another expansion of
+             this same or-pattern arm. *)
+          let guard_value = fresh ~prefix:"guard" () in
+          let later = List.filter (fun r -> r.arm_id <> row.arm_id) rest in
+          Let
+            ( guard_value,
+              emit_binds row.span row.binds guard,
+              If (Atom_var guard_value, selected,
+                  compile ~occs later span, row.span),
+              row.span ))
   | _ ->
       let j = choose_column m in
       let m =
@@ -503,33 +520,19 @@ let rec compile ~(occs : occurrence list) (m : matrix) (span : Span.t) : expr
 (* -------------------------------------------------------------------------- *)
 
 let arms_to_matrix (arms : match_arm list) : matrix =
-  List.concat_map
-    (fun arm ->
-      let base =
-        {
-          pats = [ arm.arm_pat ];
-          binds = [];
-          body =
-            (match arm.arm_guard with
-            | None -> arm.arm_body
-            | Some g ->
-                (* guard g ==> if g then body else fallthrough — approximate
-                   by nesting; full fallthrough needs decision-tree default.
-                   Emit as If; non-exhaustive fallthrough becomes Fail. *)
-                If
-                  ( (match g with
-                    | Atom (a, _) -> a
-                    | _ ->
-                        (* Force atom via temp — desugar should have ANF'd. *)
-                        Atom_lit (Lit_bool true)),
-                    arm.arm_body,
-                    Fail_match arm.arm_span,
-                    arm.arm_span ));
-          span = arm.arm_span;
-        }
-      in
-      expand_row_ors base)
-    arms
+  List.concat
+    (List.mapi
+       (fun arm_id arm ->
+         expand_row_ors
+           {
+             pats = [ arm.arm_pat ];
+             binds = [];
+             body = arm.arm_body;
+             guard = arm.arm_guard;
+             arm_id;
+             span = arm.arm_span;
+           })
+       arms)
 
 let compile_match ~(scrutinee : atom) (arms : match_arm list) ~span : expr =
   match scrutinee with
@@ -599,7 +602,8 @@ let compile_program (prog : program) : program =
     Returns [true] if the matrix is clearly exhaustive for the known
     constructor set [universe]. *)
 let is_exhaustive ~(universe : ctor_info list) (arms : match_arm list) =
-  let m = arms_to_matrix arms in
+  (* Guarded rows do not establish unconditional coverage. *)
+  let m = arms_to_matrix (List.filter (fun arm -> arm.arm_guard = None) arms) in
   let rec check m =
     match m with
     | [] -> false

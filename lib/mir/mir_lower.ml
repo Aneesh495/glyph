@@ -86,6 +86,19 @@ let create_fn_ctx ~fn_id ~name ~span =
   in
   fn_ctx
 
+(* Scope lexical variables across lowering of nested expressions.  The
+   emitted virtual registers survive; only the name-to-register map is
+   restored before a sibling branch or enclosing expression is lowered. *)
+let with_vars fn_ctx names f =
+  let previous = List.map (fun name -> (name, Hashtbl.find_opt fn_ctx.vars name)) names in
+  Fun.protect
+    ~finally:(fun () ->
+      List.iter (fun (name, old) ->
+        match old with
+        | Some v -> Hashtbl.replace fn_ctx.vars name v
+        | None -> Hashtbl.remove fn_ctx.vars name) previous)
+    f
+
 let fresh_vreg fn_ctx =
   let v = fn_ctx.next_vreg in
   fn_ctx.next_vreg <- fn_ctx.next_vreg + 1;
@@ -210,8 +223,9 @@ let rec lower_expr ctx fn_ctx lbl (e : Hir.expr) : vreg * label =
 
   | Hir.Let (x, rhs, body, _sp) ->
       let vr, lbl' = lower_expr ctx fn_ctx lbl rhs in
-      Hashtbl.replace fn_ctx.vars x vr;
-      lower_expr ctx fn_ctx lbl' body
+      with_vars fn_ctx [ x ] (fun () ->
+        Hashtbl.replace fn_ctx.vars x vr;
+        lower_expr ctx fn_ctx lbl' body)
 
   | Hir.Seq (e1, e2, _sp) ->
       let _, lbl' = lower_expr ctx fn_ctx lbl e1 in
@@ -356,8 +370,9 @@ and lower_tail ctx fn_ctx lbl (e : Hir.expr) : unit =
 
   | Hir.Let (x, rhs, body, _sp) ->
       let vr, lbl' = lower_expr ctx fn_ctx lbl rhs in
-      Hashtbl.replace fn_ctx.vars x vr;
-      lower_tail ctx fn_ctx lbl' body
+      with_vars fn_ctx [ x ] (fun () ->
+        Hashtbl.replace fn_ctx.vars x vr;
+        lower_tail ctx fn_ctx lbl' body)
 
   | Hir.Seq (e1, e2, _sp) ->
       let _, lbl' = lower_expr ctx fn_ctx lbl e1 in
@@ -422,13 +437,14 @@ and lower_switch_ctor ctx fn_ctx lbl vs cases default_opt sp : vreg * label =
     List.map
       (fun (c, binds, body) ->
         let l_case = new_block fn_ctx ~span:(Hir.expr_span body) () in
-        List.iteri
-          (fun i b ->
-            let vb = fresh_vreg fn_ctx in
-            emit fn_ctx l_case.label (IGetField (vb, vs, i));
-            Hashtbl.replace fn_ctx.vars b vb)
-          binds;
-        let v_case, l_case_end = lower_expr ctx fn_ctx l_case.label body in
+        let v_case, l_case_end = with_vars fn_ctx binds (fun () ->
+          List.iteri
+            (fun i b ->
+              let vb = fresh_vreg fn_ctx in
+              emit fn_ctx l_case.label (IGetField (vb, vs, i));
+              Hashtbl.replace fn_ctx.vars b vb)
+            binds;
+          lower_expr ctx fn_ctx l_case.label body) in
         if not (is_terminated fn_ctx l_case_end) then (
           set_term fn_ctx l_case_end (TJump l_join.label);
           incoming := (l_case_end, v_case) :: !incoming);
@@ -453,13 +469,14 @@ and lower_switch_ctor_tail ctx fn_ctx lbl vs cases default_opt _sp : unit =
     List.map
       (fun (c, binds, body) ->
         let l_case = new_block fn_ctx ~span:(Hir.expr_span body) () in
-        List.iteri
-          (fun i b ->
-            let vb = fresh_vreg fn_ctx in
-            emit fn_ctx l_case.label (IGetField (vb, vs, i));
-            Hashtbl.replace fn_ctx.vars b vb)
-          binds;
-        lower_tail ctx fn_ctx l_case.label body;
+        with_vars fn_ctx binds (fun () ->
+          List.iteri
+            (fun i b ->
+              let vb = fresh_vreg fn_ctx in
+              emit fn_ctx l_case.label (IGetField (vb, vs, i));
+              Hashtbl.replace fn_ctx.vars b vb)
+            binds;
+          lower_tail ctx fn_ctx l_case.label body);
         (c.Hir.ctor_tag, l_case.label))
       cases
   in
@@ -590,6 +607,7 @@ and lower_closure ctx enclosing_fn_ctx lbl dst params body sp =
   emit enclosing_fn_ctx lbl (IMakeClosure (dst, clo_id, captured_vregs_in_caller))
 
 and lower_let_rec ctx fn_ctx lbl bindings body _sp =
+  with_vars fn_ctx (List.map fst bindings) (fun () ->
   List.iter
     (fun (name, rhs) ->
       match rhs with
@@ -601,7 +619,7 @@ and lower_let_rec ctx fn_ctx lbl bindings body _sp =
           let vr, _ = lower_expr ctx fn_ctx lbl rhs in
           Hashtbl.replace fn_ctx.vars name vr)
     bindings;
-  lower_expr ctx fn_ctx lbl body
+  lower_expr ctx fn_ctx lbl body)
 
 and finish_fn_ctx fn_ctx ~params ~is_main =
   List.iter
