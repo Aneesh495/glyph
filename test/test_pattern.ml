@@ -43,7 +43,12 @@ let test_exhaustiveness () =
   let arm_a = { Hir.arm_pat = Hir.Pat_ctor (List.hd u, [], Span.dummy); arm_guard = None; arm_body = Hir.Atom (Hir.Atom_lit (Hir.Lit_int 1), Span.dummy); arm_span = Span.dummy } in
   let arm_b = { Hir.arm_pat = Hir.Pat_ctor (List.nth u 1, [], Span.dummy); arm_guard = None; arm_body = Hir.Atom (Hir.Atom_lit (Hir.Lit_int 2), Span.dummy); arm_span = Span.dummy } in
   check bool "exhaustive with A and B" true (Pattern.is_exhaustive ~universe:u [ arm_a; arm_b ]);
-  check bool "not exhaustive with only A" false (Pattern.is_exhaustive ~universe:u [ arm_a ])
+  check bool "not exhaustive with only A" false (Pattern.is_exhaustive ~universe:u [ arm_a ]);
+  check bool "unknown constructor universe is conservative" false
+    (Pattern.is_exhaustive ~universe:[] [ arm_a; arm_b ]);
+  check bool "unknown ctor universe abstains" false (Pattern.is_exhaustive ~universe:[] [arm_a;arm_b]);
+  let fallback = { arm_a with Hir.arm_pat = Hir.Pat_any Span.dummy } in
+  check bool "unknown universe covered by fallback" true (Pattern.is_exhaustive ~universe:[] [arm_a;fallback])
 
 let test_alias_wildcard_in_literal_cases () =
   let span = Span.dummy in
@@ -130,10 +135,40 @@ let test_guarded_fallthrough_tree () =
       check bool "false guard skips all alternatives of same source arm" true (fallback = int 42)
   | _ -> fail "expected explicit guard evaluation and later-arm fallback"
 
+
+let test_expansion_accounting () =
+  let sp = Span.dummy in
+  let leaf = Hir.Pat_any sp in
+  let alt = Hir.Pat_or (leaf, leaf, sp) in
+  let small = Hir.Pat_tuple ([alt;alt], sp) in
+  let arm pat = { Hir.arm_pat = pat; arm_guard = None;
+                  arm_body = Hir.Atom (Hir.Atom_lit (Hir.Lit_int 1), sp);
+                  arm_span = sp } in
+  check (option int) "four alternatives accounted" (Some 4)
+    (Pattern.expansion_rows ~limit:4 [arm small]);
+  check (option int) "tiny limit returns unknown before allocation" None
+    (Pattern.expansion_rows ~limit:3 [arm small]);
+  check (option int) "aliases preserve multiplicity" (Some 4)
+    (Pattern.expansion_rows ~limit:4 [arm (Hir.Pat_as (small, Ident.fresh "x", sp))]);
+  check (option int) "source arms contribute separate rows" (Some 5)
+    (Pattern.expansion_rows ~limit:5 [arm small;arm leaf]);
+  let scrutinee = Hir.Atom_var (Ident.fresh "budget_scrutinee") in
+  let compile row_limit decision_limit =
+    Pattern.compile_match ~row_limit ~decision_limit ~scrutinee
+      [ arm small; arm leaf ] ~span:sp in
+  ignore (compile 5 100);
+  check_raises "small row accounting is enforced before matrix construction"
+    (Failure "pattern alternatives exceed compiler work budget")
+    (fun () -> ignore (compile 4 100));
+  check_raises "small decision accounting is enforced"
+    (Failure "pattern decision tree exceeds compiler work budget")
+    (fun () -> ignore (compile 5 4))
+
 let tests =
   [
     ("switch_lit", `Quick, test_switch_lit);
     ("switch_ctor", `Quick, test_switch_ctor);
+    ("expansion_accounting", `Quick, test_expansion_accounting);
     ("exhaustiveness", `Quick, test_exhaustiveness);
     ("guarded_fallthrough_tree", `Quick, test_guarded_fallthrough_tree);
     ("alias_wildcard", `Quick, test_alias_wildcard_in_literal_cases);

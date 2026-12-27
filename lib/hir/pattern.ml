@@ -396,8 +396,11 @@ let has_irrefutable_row (m : matrix) =
 (* Main compilation                                                           *)
 (* -------------------------------------------------------------------------- *)
 
-let rec compile ~(occs : occurrence list) (m : matrix) (span : Span.t) : expr
+let rec compile_with_budget ~fuel ~(occs : occurrence list) (m : matrix) (span : Span.t) : expr
     =
+  let cost = max 1 (List.length m) in
+  if cost > !fuel then failwith "pattern decision tree exceeds compiler work budget";
+  fuel := !fuel - cost;
   let m = expand_matrix m in
   match m with
   | [] -> Fail_match span
@@ -416,7 +419,7 @@ let rec compile ~(occs : occurrence list) (m : matrix) (span : Span.t) : expr
             ( guard_value,
               emit_binds row.span row.binds guard,
               If (Atom_var guard_value, selected,
-                  compile ~occs later span, row.span),
+                  compile_with_budget ~fuel ~occs later span, row.span),
               row.span ))
   | _ ->
       let j = choose_column m in
@@ -453,8 +456,8 @@ let rec compile ~(occs : occurrence list) (m : matrix) (span : Span.t) : expr
               m
           in
           (match occs with
-          | _ :: rest_occs -> compile ~occs:rest_occs m' span
-          | [] -> compile ~occs:[] m' span)
+          | _ :: rest_occs -> compile_with_budget ~fuel ~occs:rest_occs m' span
+          | [] -> compile_with_budget ~fuel ~occs:[] m' span)
       | `Ctor ->
           let ctors = collect_ctors m in
           let cases =
@@ -466,7 +469,7 @@ let rec compile ~(occs : occurrence list) (m : matrix) (span : Span.t) : expr
                 in
                 let m' = specialize_ctor_occ m c occ in
                 let body =
-                  compile ~occs:(field_occs @ List.tl occs) m' span
+                  compile_with_budget ~fuel ~occs:(field_occs @ List.tl occs) m' span
                 in
                 (c, field_occs, body))
               ctors
@@ -476,7 +479,7 @@ let rec compile ~(occs : occurrence list) (m : matrix) (span : Span.t) : expr
             if dm = [] then
               if has_irrefutable_row m then None
               else Some (Fail_match span)
-            else Some (compile ~occs:(List.tl occs) dm span)
+            else Some (compile_with_budget ~fuel ~occs:(List.tl occs) dm span)
           in
           Switch_ctor (Atom_var occ, cases, default, span)
       | `Lit ->
@@ -485,14 +488,14 @@ let rec compile ~(occs : occurrence list) (m : matrix) (span : Span.t) : expr
             List.map
               (fun lit ->
                 let m' = specialize_lit m lit occ in
-                let body = compile ~occs:(List.tl occs) m' span in
+                let body = compile_with_budget ~fuel ~occs:(List.tl occs) m' span in
                 (lit, body))
               lits
           in
           let default =
             let dm = default_matrix m occ in
             if dm = [] then Some (Fail_match span)
-            else Some (compile ~occs:(List.tl occs) dm span)
+            else Some (compile_with_budget ~fuel ~occs:(List.tl occs) dm span)
           in
           Switch_lit (Atom_var occ, cases, default, span)
       | `Tuple arity ->
@@ -502,7 +505,7 @@ let rec compile ~(occs : occurrence list) (m : matrix) (span : Span.t) : expr
           in
           let m' = specialize_tuple m arity occ in
           let body =
-            compile ~occs:(field_occs @ List.tl occs) m' span
+            compile_with_budget ~fuel ~occs:(field_occs @ List.tl occs) m' span
           in
           (* Bind projections then continue. *)
           List.fold_right
@@ -519,7 +522,38 @@ let rec compile ~(occs : occurrence list) (m : matrix) (span : Span.t) : expr
 (* Public entry points                                                        *)
 (* -------------------------------------------------------------------------- *)
 
-let arms_to_matrix (arms : match_arm list) : matrix =
+let compile ~decision_limit ~occs matrix span =
+  if decision_limit < 1 then invalid_arg "decision budget must be positive";
+  compile_with_budget ~fuel:(ref decision_limit) ~occs matrix span
+
+(* The existing eager expansion is useful for preserving source order,
+   but account for its output before allocating any alternative rows. *)
+let expansion_rows ~limit (arms : match_arm list) =
+  if limit < 1 then invalid_arg "pattern expansion budget must be positive";
+  let add a b =
+    if a > limit - b then None else Some (a+b) in
+  let mul a b =
+    if b <> 0 && a > limit / b then None else Some (a*b) in
+  let bind x f = match x with None -> None | Some value -> f value in
+  let rec count depth = function
+    | _ when depth > 128 -> None
+    | Pat_or (a,b,_) ->
+        bind (count (depth+1) a) (fun x ->
+          bind (count (depth+1) b) (add x))
+    | Pat_as (p,_,_) -> count (depth+1) p
+    | Pat_ctor (_,ps,_) | Pat_tuple (ps,_) ->
+        List.fold_left (fun acc p ->
+          bind acc (fun x -> bind (count (depth+1) p) (mul x))) (Some 1) ps
+    | Pat_any _ | Pat_var _ | Pat_lit _ -> Some 1
+  in
+  List.fold_left (fun acc arm ->
+    bind acc (fun a -> bind (count 0 arm.arm_pat) (add a))) (Some 0) arms
+
+let arms_to_matrix ~row_limit (arms : match_arm list) : matrix =
+  (match expansion_rows ~limit:row_limit arms with
+   | None -> failwith "pattern alternatives exceed compiler work budget"
+   | Some _ -> ());
+
   List.concat
     (List.mapi
        (fun arm_id arm ->
@@ -534,18 +568,19 @@ let arms_to_matrix (arms : match_arm list) : matrix =
            })
        arms)
 
-let compile_match ~(scrutinee : atom) (arms : match_arm list) ~span : expr =
+let compile_match ?(row_limit=4096) ?(decision_limit=200_000)
+    ~(scrutinee : atom) (arms : match_arm list) ~span : expr =
   match scrutinee with
   | Atom_var occ ->
-      let m = arms_to_matrix arms in
-      compile ~occs:[ occ ] m span
+      let m = arms_to_matrix ~row_limit arms in
+      compile ~decision_limit ~occs:[ occ ] m span
   | Atom_lit _ as lit ->
       (* Bind literal to a temp then match. *)
       let occ = fresh ~prefix:"lit" () in
       Let
         ( occ,
           Atom (lit, span),
-          compile ~occs:[ occ ] (arms_to_matrix arms) span,
+          compile ~decision_limit ~occs:[ occ ] (arms_to_matrix ~row_limit arms) span,
           span )
 
 (** Rewrite every [Match] in an expression into decision trees. *)
@@ -603,15 +638,23 @@ let compile_program (prog : program) : program =
     constructor set [universe]. *)
 let is_exhaustive ~(universe : ctor_info list) (arms : match_arm list) =
   (* Guarded rows do not establish unconditional coverage. *)
-  let m = arms_to_matrix (List.filter (fun arm -> arm.arm_guard = None) arms) in
-  let rec check m =
+  let arms = List.filter (fun arm -> arm.arm_guard = None) arms in
+  match expansion_rows ~limit:4096 arms with
+  | None -> false
+  | Some _ ->
+  let m = arms_to_matrix ~row_limit:4096 arms in
+  let fuel = ref 200_000 in
+  let rec check ~universe m =
+    let cost = max 1 (List.length m) in
+    if cost > !fuel then false else (
+    fuel := !fuel - cost;
     match m with
     | [] -> false
     | row :: _ when row.pats = [] -> true
     | _ -> (
         match column_kind m with
         | `Var ->
-            check
+            check ~universe:[]
               (List.map
                  (fun row ->
                    match row.pats with
@@ -621,25 +664,25 @@ let is_exhaustive ~(universe : ctor_info list) (arms : match_arm list) =
         | `Ctor ->
             let present = collect_ctors m in
             let all_covered =
-              universe = []
-              || List.for_all
+              universe <> []
+              && List.for_all
                    (fun u -> List.exists (ctor_equal u) present)
                    universe
             in
             let cases_ok =
               List.for_all
-                (fun c -> check (specialize_ctor_occ m c (Ident.of_string "_")))
+                (fun c -> check ~universe:[] (specialize_ctor_occ m c (Ident.of_string "_")))
                 present
             in
             let default_ok =
               if all_covered then true
-              else check (default_matrix m (Ident.of_string "_"))
+              else check ~universe:[] (default_matrix m (Ident.of_string "_"))
             in
             cases_ok && default_ok
         | `Lit ->
             (* Literals are never exhaustive without a default. *)
-            check (default_matrix m (Ident.of_string "_"))
+            check ~universe:[] (default_matrix m (Ident.of_string "_"))
         | `Tuple n ->
-            check (specialize_tuple m n (Ident.of_string "_")))
+            check ~universe:[] (specialize_tuple m n (Ident.of_string "_"))))
   in
-  check m
+  check ~universe m
