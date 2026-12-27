@@ -97,6 +97,30 @@ let test_guarded_match_execution () =
         cases)
     [ 0; 1; 2 ]
 
+let test_nested_guard_matrix_acceptance () =
+  let definition = "let f x = match x with | ((true, b), _) when b -> 11 | ((true, _), _) -> 12 | ((false, true), true) -> 13 | _ -> 14" in
+  let max_code = ref 0 in
+  List.iter (fun level ->
+    let options = { Compile.default_options with optimize = level <> 0; opt_level = level } in
+    List.iter (fun a -> List.iter (fun b -> List.iter (fun c ->
+      let expected = if a && b then 11 else if a then 12 else if b && c then 13 else 14 in
+      let src = Printf.sprintf "%s\nlet main = f ((%b,%b),%b)" definition a b c in
+      match Compile.compile_string ~options src with
+      | Error ds -> fail (String.concat "\n" (List.map (fun d -> d.Diagnostic.message) ds))
+      | Ok res ->
+          (match res.chunk with
+          | None -> fail "no bytecode chunk"
+          | Some chunk ->
+              let code = Chunk.code_length chunk in
+              max_code := max !max_code code;
+              check bool "representative decision tree instruction budget" true (code <= 256);
+              match Interp.run_chunk chunk with
+              | Interp.Ok v -> check string "independent truth table" (string_of_int expected) (Value.to_string v)
+              | Interp.Runtime_error msg -> fail msg)
+      ) [false;true]) [false;true]) [false;true]
+  ) [0;1;2];
+  Printf.printf "Nested guard matrix: 24 semantic controls; maximum %d bytecode instructions\n" !max_code
+
 let tests =
   [
     ("closure_capture", `Quick, test_closure_capture);
@@ -104,4 +128,5 @@ let tests =
     ("gc_stress", `Quick, test_gc_stress);
     ("match_failure", `Quick, test_match_failure);
     ("guarded_match_execution", `Quick, test_guarded_match_execution);
+    ("nested_guard_matrix_acceptance", `Quick, test_nested_guard_matrix_acceptance);
   ]

@@ -48,6 +48,11 @@ jobs:
           cd "$RUNNER_TEMP"
           test "$("$prefix/bin/glyph" --version)" = 0.1.0
           test "$("$prefix/bin/glyph" run "$GITHUB_WORKSPACE/examples/fib.gl")" = 55
+          fixture="$GITHUB_WORKSPACE/test/fixtures/guarded_nested_match.gl"
+          for level in 0 1 2; do
+            test "$("$prefix/bin/glyph" run --opt-level "$level" "$fixture")" = 101
+          done
+          "$prefix/bin/glyph" coverage "$fixture" | grep -Fx "match 1: domain=8 unconditionally_uncovered=0"
 
       - name: Verify offline categorical coverage command
         run: opam exec -- bash study/coverage/verify-cli.sh

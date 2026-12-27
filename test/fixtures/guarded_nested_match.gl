@@ -1,0 +1,3 @@
+let f x = match x with | ((true, b), _) when b -> 11 | ((true, _), _) -> 12 | ((false, true), true) -> 13 | _ -> 14
+
+let main = print_int (f ((false, false), false) + f ((false, false), true) + f ((false, true), false) + f ((false, true), true) + f ((true, false), false) + f ((true, false), true) + f ((true, true), false) + f ((true, true), true))

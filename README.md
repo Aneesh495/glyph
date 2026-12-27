@@ -152,3 +152,19 @@ glyph run examples/list_map.gl
 ## License
 
 MIT
+
+### Pattern matching acceptance
+
+Nested finite match matrices use source arm order and evaluate a selected
+guard once. Compiler work accounting bounds eager alternative rows and
+decision-tree construction; a failed budget is a compile diagnostic, not
+an executable partial tree. The conservative HIR sketch does not assume
+an unknown constructor universe exhaustive. The typed `glyph coverage`
+command remains the explicit bounded diagnostic interface.
+
+The normal suite covers all eight tuples of three Booleans at O0, O1 and
+O2 against a separate truth table and a 256-instruction representative
+code-size cap. The installed compiler also evaluates their combined
+result (101) and reports complete unconditional coverage of all eight
+values. This is a bounded acceptance check, not a general performance
+or exhaustiveness guarantee.
