@@ -168,3 +168,11 @@ code-size cap. The installed compiler also evaluates their combined
 result (101) and reports complete unconditional coverage of all eight
 values. This is a bounded acceptance check, not a general performance
 or exhaustiveness guarantee.
+
+The full compiler source archive (not a precompiled binary) can be built with
+`python3 scripts/package_compiler.py glyph-compiler-source.tar.gz`. The
+standard CI runs `opam exec -- bash scripts/verify_compiler_package.sh`
+to compare the manifest with tracked source, produce byte-identical
+archives, rebuild and run the normal native suite after relocation,
+install the compiler, and repeat the nested guard/coverage CLI acceptance.
+The compiler and dependencies must be installed separately as documented.
