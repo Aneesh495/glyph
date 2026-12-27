@@ -57,10 +57,37 @@ let test_parse_syntax_error () =
   | Error _ -> ()
   | Ok _ -> fail "expected syntax error for incomplete let"
 
+let test_or_pattern_precedence () =
+  let cases source =
+    match Parser.parse_program source with
+    | Error e -> fail ("parse failed: " ^ e.Parser.message)
+    | Ok prog ->
+        (match List.hd prog.Ast.items with
+        | Ast.Item_let lb | Ast.Item_fn lb ->
+            (match lb.Ast.lb_body.Ast.expr_desc with
+            | Ast.Expr_match (_, cs) -> cs
+            | _ -> fail "expected match")
+        | _ -> fail "expected binding")
+  in
+  let cs = cases "let f x = match x with | 0 | 1 | 2 -> 3 | _ -> 4" in
+  check int "two arms, not four" 2 (List.length cs);
+  (match (List.hd cs).Ast.case_pat.Ast.pat_desc with
+  | Ast.Pat_or (_, { Ast.pat_desc = Ast.Pat_or (_, _); _ }) -> ()
+  | _ -> fail "expected right-associated alternatives");
+  let cs = cases "let f x = match x with | h :: t as xs | (h :: t) as xs -> 1 | _ -> 0" in
+  (match (List.hd cs).Ast.case_pat.Ast.pat_desc with
+  | Ast.Pat_or ({ Ast.pat_desc = Ast.Pat_as ({ Ast.pat_desc = Ast.Pat_ctor (_, [_;_]); _ }, _); _ },
+                { Ast.pat_desc = Ast.Pat_as ({ Ast.pat_desc = Ast.Pat_ctor (_, [_;_]); _ }, _); _ }) -> ()
+  | _ -> fail "cons and alias must bind before alternatives");
+  match Parser.parse_program "let f x = match x with | 0 | -> 1" with
+  | Error _ -> ()
+  | Ok _ -> fail "missing alternative must be rejected"
+
 let tests =
   [
     ("parse_let", `Quick, test_parse_let);
     ("parse_precedence", `Quick, test_parse_precedence);
+    ("or_pattern_precedence", `Quick, test_or_pattern_precedence);
     ("parse_match", `Quick, test_parse_match);
     ("parse_adt", `Quick, test_parse_adt);
     ("parse_syntax_error", `Quick, test_parse_syntax_error);

@@ -61,7 +61,15 @@ let test_guarded_match_execution () =
       ("guard not evaluated for failed structural match",
        "let f x = match x with | 0 when (let ignored = print_int 7 in false) -> 99 | _ -> 42\nlet main = f 1", "42", "");
       ("false effectful guard evaluated once",
-       "let f x = match x with | 0 when (let ignored = print_int 7 in false) -> 99 | _ -> 42\nlet main = f 0", "42", "7") ]
+       "let f x = match x with | 0 when (let ignored = print_int 7 in false) -> 99 | _ -> 42\nlet main = f 0", "42", "7");
+      ("literal alternatives and distinct following arm",
+       "let f x = match x with | 0 | 1 -> 41 | _ -> 0\nlet main = f 1 + f 2 + 1", "42", "");
+      ("duplicate alternatives do not recheck guard",
+       "let f x = match x with | (0 | 0) when (let ignored = print_int 7 in false) -> 99 | _ -> 42\nlet main = f 0", "42", "7");
+      ("constructor alternatives carry the selected binding",
+       "type Choice = Alpha Int | Beta Int\nlet f x = match x with | Alpha n | Beta n -> n\nlet main = f (Beta 42)", "42", "");
+      ("tuple alternatives in non-tail match",
+       "let f x = 2 + (match x with | (0, y) | (y, 0) -> y | _ -> 0)\nlet main = f (40, 0)", "42", "") ]
   in
   List.iter
     (fun level ->
