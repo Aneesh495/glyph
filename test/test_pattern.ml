@@ -101,11 +101,41 @@ let test_alias_wildcard_in_structured_cases () =
     (keeps_alias (Pattern.compile_match ~scrutinee:(Hir.Atom_var scrut)
                     [ fallback; arm tuple ] ~span))
 
+
+let test_guarded_fallthrough_tree () =
+  let span = Span.dummy in
+  let scrut = Ident.fresh "scrut" in
+  let int i = Hir.Atom (Hir.Atom_lit (Hir.Lit_int i), span) in
+  let guard =
+    Hir.Seq (Hir.Prim (Hir.Prim_print_int, [ Hir.Atom_lit (Hir.Lit_int 7) ], span),
+             Hir.Atom (Hir.Atom_lit (Hir.Lit_bool false), span), span)
+  in
+  let first =
+    { Hir.arm_pat = Hir.Pat_or (Hir.Pat_any span, Hir.Pat_any span, span);
+      arm_guard = Some guard; arm_body = int 99; arm_span = span }
+  in
+  let later =
+    { Hir.arm_pat = Hir.Pat_any span; arm_guard = None;
+      arm_body = int 42; arm_span = span }
+  in
+  check bool "a guarded wildcard alone is not unconditionally exhaustive" false
+    (Pattern.is_exhaustive ~universe:[] [ first ]);
+  check bool "unguarded fallback makes coverage unconditional" true
+    (Pattern.is_exhaustive ~universe:[] [ first; later ]);
+  match Pattern.compile_match ~scrutinee:(Hir.Atom_var scrut) [ first; later ] ~span with
+  | Hir.Let (temp, actual_guard, Hir.If (Hir.Atom_var cond, selected, fallback, _), _) ->
+      check bool "actual guard expression evaluated" true (actual_guard = guard);
+      check bool "guard temporary controls branch" true (Ident.equal temp cond);
+      check bool "selected arm is preserved" true (selected = int 99);
+      check bool "false guard skips all alternatives of same source arm" true (fallback = int 42)
+  | _ -> fail "expected explicit guard evaluation and later-arm fallback"
+
 let tests =
   [
     ("switch_lit", `Quick, test_switch_lit);
     ("switch_ctor", `Quick, test_switch_ctor);
     ("exhaustiveness", `Quick, test_exhaustiveness);
+    ("guarded_fallthrough_tree", `Quick, test_guarded_fallthrough_tree);
     ("alias_wildcard", `Quick, test_alias_wildcard_in_literal_cases);
     ("alias_structured", `Quick, test_alias_wildcard_in_structured_cases);
   ]
