@@ -13,13 +13,22 @@
 
 open Ty
 
+type match_site = {
+  match_span : Span.t;
+  scrutinee_type : Ty.ty;
+  match_cases : Ast.case list;
+  match_env : Env.t;
+}
+
 type ctx = {
   mutable env : Env.t;
   diags : Diagnostic.Bag.t;
+  collect_matches : bool;
+  mutable match_sites : match_site list;
 }
 
-let create_ctx ?(env = Env.prelude ()) () =
-  { env; diags = Diagnostic.Bag.create () }
+let create_ctx ?(env = Env.prelude ()) ?(collect_matches = false) () =
+  { env; diags = Diagnostic.Bag.create (); collect_matches; match_sites = [] }
 
 let error ctx span msg = Diagnostic.Bag.error ctx.diags span msg
 
@@ -258,6 +267,9 @@ let rec infer_expr_ctx ctx (e : Ast.expr) : ty =
       t_ty
   | Ast.Expr_match (scrut, cases) ->
       let scrut_ty = infer_expr_ctx ctx scrut in
+      if ctx.collect_matches then
+        ctx.match_sites <- { match_span = span; scrutinee_type = scrut_ty;
+                             match_cases = cases; match_env = ctx.env } :: ctx.match_sites;
       let result = fresh_var () in
       List.iter
         (fun (c : Ast.case) ->
@@ -492,15 +504,29 @@ let finish ctx env =
   let diags = Diagnostic.Bag.to_list ctx.diags in
   if Diagnostic.Bag.has_errors ctx.diags then Error diags else Ok env
 
-let infer_program ?(env = Env.prelude ()) (prog : Ast.program) =
+let infer_program_core ~collect_matches ?(env = Env.prelude ()) (prog : Ast.program) =
   reset_level ();
-  let ctx = create_ctx ~env () in
+  let ctx = create_ctx ~env ~collect_matches () in
   try
     List.iter (infer_item ctx) prog.Ast.items;
-    finish ctx ctx.env
+    (match finish ctx ctx.env with
+    | Error ds -> Error ds
+    | Ok final_env ->
+        let sites = List.rev_map
+            (fun site -> { site with scrutinee_type = zonk site.scrutinee_type })
+            ctx.match_sites in
+        Ok (final_env, sites))
   with Error.Type_error e ->
     Diagnostic.Bag.add ctx.diags (Error.to_diagnostic e);
     Error (Diagnostic.Bag.to_list ctx.diags)
+
+let infer_program_with_matches ?(env = Env.prelude ()) prog =
+  infer_program_core ~collect_matches:true ~env prog
+
+let infer_program ?(env = Env.prelude ()) prog =
+  match infer_program_core ~collect_matches:false ~env prog with
+  | Ok (final_env, _) -> Ok final_env
+  | Error ds -> Error ds
 
 let infer_expr ?(env = Env.prelude ()) (e : Ast.expr) =
   reset_level ();
