@@ -399,3 +399,19 @@ let main = print_int (ack 3 3)
 
 The compiler pipeline is built so these can grow without rewriting the VM,
 HIR and MIR already have room for new expression forms.
+
+
+### Bounded coverage diagnostics
+
+`glyph coverage FILE` typechecks a source program without running it.
+For finite Boolean, unit, tuple and nonrecursive algebraic types, it
+reports the domain size, each arm's possible new values, and a concrete
+example not unconditionally covered, if any. Guarded arms do not establish
+unconditional coverage: a missing witness can still match a guard at
+runtime. Zero possible values means earlier unguarded arms already cover
+the row, or the row cannot structurally match that finite domain.
+
+`glyph coverage --budget 4096 FILE` sets an explicit finite-domain limit.
+Recursive, open-ended, unresolved or oversized domains produce an
+`unknown` result rather than a false exhaustiveness proof. This informational
+command does not change compilation, optimization or runtime verification.

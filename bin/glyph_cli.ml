@@ -38,6 +38,35 @@ let cmd_typecheck file =
           List.iter (fun d -> emit_diag d source) diags;
           Error "typecheck failed")
 
+let cmd_coverage budget file =
+  if budget < 1 || budget > 65536 then Error "coverage budget must be 1..65536"
+  else
+    let source = read_file file in
+    match Parser.parse_program ~file source with
+    | Error e ->
+        emit_diag (Parser.error_to_diagnostic e) source;
+        Error "parse failed"
+    | Ok prog ->
+        (match Infer.infer_program_with_matches prog with
+        | Error diags ->
+            List.iter (fun d -> emit_diag d source) diags;
+            Error "typecheck failed"
+        | Ok (_, sites) ->
+            if sites = [] then Printf.printf "no match sites\n";
+            List.iteri (fun index site ->
+              Printf.printf "match %d: " (index + 1);
+              match Coverage.analyze ~budget site with
+              | Coverage.Unknown reason -> Printf.printf "unknown (%s)\n" reason
+              | Coverage.Complete r ->
+                  Printf.printf "domain=%d unconditionally_uncovered=%d\n"
+                    r.domain_size r.unconditionally_uncovered;
+                  Option.iter (fun v -> Printf.printf "  missing: %s\n" (Coverage.render_value v))
+                    r.first_uncovered;
+                  List.iteri (fun i (row : Coverage.row_summary) ->
+                    Printf.printf "  arm %d: possible_new=%d guarded=%b\n"
+                      (i+1) row.possible_new_values row.guarded) r.rows) sites;
+            Ok ())
+
 let cmd_run opt opt_level file =
   if Filename.extension file = ".gbc" then (
     try
@@ -154,6 +183,9 @@ let output_arg =
   let doc = "Output file path." in
   Arg.(value & opt (some string) None & info [ "o"; "output" ] ~doc ~docv:"FILE")
 
+let budget_arg =
+  Arg.(value & opt int 4096 & info ["budget"] ~doc:"Maximum finite values to enumerate." ~docv:"N")
+
 (* Commands *)
 let parse_cmd =
   Cmd.v
@@ -164,6 +196,11 @@ let typecheck_cmd =
   Cmd.v
     (Cmd.info "typecheck" ~doc:"Type-check a Glyph source file")
     Term.(const cmd_typecheck $ file_arg)
+
+let coverage_cmd =
+  Cmd.v
+    (Cmd.info "coverage" ~doc:"Report bounded unconditional pattern coverage without executing the program")
+    Term.(const cmd_coverage $ budget_arg $ file_arg)
 
 let run_cmd =
   Cmd.v
@@ -186,4 +223,4 @@ let () =
   in
   exit
     (Cmd.eval_result
-       (Cmd.group info [ parse_cmd; typecheck_cmd; run_cmd; compile_cmd; disasm_cmd ]))
+       (Cmd.group info [ parse_cmd; typecheck_cmd; coverage_cmd; run_cmd; compile_cmd; disasm_cmd ]))
