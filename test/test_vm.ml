@@ -51,10 +51,49 @@ let test_match_failure () =
       check bool "contains match failure" true
         (String.contains msg 'm' || String.contains msg 'M' || String.contains msg 'f')
 
+
+let test_guarded_match_execution () =
+  let cases =
+    [ ("literal false", "let f x = match x with | 0 when false -> 99 | _ -> 42\nlet main = f 0", "42", "");
+      ("computed false", "let f x = match x with | y when y > 3 -> 99 | _ -> 42\nlet main = f 2", "42", "");
+      ("computed true", "let f x = match x with | y when y > 3 -> 99 | _ -> 42\nlet main = f 4", "99", "");
+      ("bound shadow", "let f y = match 0 with | y when y > 3 -> 99 | _ -> y\nlet main = f 42", "42", "");
+      ("guard not evaluated for failed structural match",
+       "let f x = match x with | 0 when (let ignored = print_int 7 in false) -> 99 | _ -> 42\nlet main = f 1", "42", "");
+      ("false effectful guard evaluated once",
+       "let f x = match x with | 0 when (let ignored = print_int 7 in false) -> 99 | _ -> 42\nlet main = f 0", "42", "7") ]
+  in
+  List.iter
+    (fun level ->
+      let options = { Compile.default_options with optimize = level <> 0; opt_level = level } in
+      List.iter
+        (fun (name, src, expected, printed) ->
+          let label = Printf.sprintf "%s at O%d" name level in
+          match Compile.compile_string ~options src with
+          | Error ds ->
+              fail (label ^ ": " ^ String.concat "\n" (List.map (fun d -> d.Diagnostic.message) ds))
+          | Ok res ->
+              (match res.chunk with
+              | None -> fail (label ^ ": no chunk")
+              | Some chunk ->
+                  let output = Buffer.create 16 in
+                  Builtin.set_output_sink (Some (Buffer.add_string output));
+                  Fun.protect
+                    ~finally:(fun () -> Builtin.set_output_sink None)
+                    (fun () ->
+                      match Interp.run_chunk chunk with
+                      | Interp.Runtime_error err -> fail (label ^ ": " ^ err)
+                      | Interp.Ok v ->
+                          check string (label ^ " result") expected (Value.to_string v);
+                          check string (label ^ " effects") printed (String.trim (Buffer.contents output)))))
+        cases)
+    [ 0; 1; 2 ]
+
 let tests =
   [
     ("closure_capture", `Quick, test_closure_capture);
     ("tail_calls_bounded_stack", `Quick, test_tail_calls_bounded_stack);
     ("gc_stress", `Quick, test_gc_stress);
     ("match_failure", `Quick, test_match_failure);
+    ("guarded_match_execution", `Quick, test_guarded_match_execution);
   ]
