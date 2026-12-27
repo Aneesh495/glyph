@@ -132,7 +132,8 @@ expr        = let_expr
 
 let_expr    = "let" [ "rec" ] binding { "and" binding } "in" expr ;
 if_expr     = "if" expr "then" expr "else" expr ;
-match_expr  = "match" expr "with" { "|" pattern "->" expr } ;
+match_expr  = "match" expr "with" [ "|" ] match_arm { "|" match_arm } ;
+match_arm   = pattern [ "when" expr ] "->" expr ;
 lambda      = "\\" { pattern } "->" expr ;     (* if supported *)
                                            (* or: fun form via sugar *)
 
@@ -150,16 +151,25 @@ constructor_app = uppercase_ident { atom } ;
 
 (* ---- patterns ---- *)
 
-pattern     = pattern "as" ident
-            | pattern "|" pattern          (* or-pattern *)
-            | constr_pat
+pattern     = as_pattern [ "|" pattern ] ;  (* right-associative alternatives *)
+as_pattern  = cons_pattern [ "as" ident ] ;
+cons_pattern = pat_atom [ "::" cons_pattern ] ;
+pat_atom    = constr_pat
             | literal
             | ident
             | "_"
             | "(" pattern { "," pattern } ")" ;
 
-constr_pat  = uppercase_ident { pattern } ;
+constr_pat  = uppercase_ident { pat_atom } ;
 ```
+
+Alternatives bind less tightly than aliases and right-associative cons.
+For example, `0 | 1 -> 42` is one match arm with two alternatives;
+following arms begin after the body. Alternative branches must bind the
+same names with compatible types. A guard runs once after the first
+structurally matching alternative; if false, execution proceeds to the
+next source arm, not another alternative of that arm. Parentheses group
+patterns explicitly.
 
 ### Program shape
 

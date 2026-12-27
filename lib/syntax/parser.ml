@@ -160,19 +160,20 @@ let is_pat_atom tok =
       true
   | _ -> false
 
+(* Or is lowest precedence; as binds after right-associative cons.
+   A case separator occurs after its body, so only pipes in this pattern
+   nonterminal are consumed as alternatives. Parentheses group explicitly. *)
 let rec parse_pattern p =
-  let left = parse_pattern_atom p in
-  if
-    match (current p).Token.kind with
-    | Token.Binop Token.Op_cons -> true
-    | _ -> false
-  then (
-    ignore (advance p);
+  let left = parse_pattern_as p in
+  if consume_kind p Token.Pipe then
     let right = parse_pattern p in
-    Ast.pat
-      (Ast.Pat_ctor (Ident.Intern.intern "Cons", [ left; right ]))
-      (Span.merge left.Ast.pat_span right.Ast.pat_span))
-  else if consume_kw p Token.Kw_as then (
+    Ast.pat (Ast.Pat_or (left, right))
+      (Span.merge left.Ast.pat_span right.Ast.pat_span)
+  else left
+
+and parse_pattern_as p =
+  let left = parse_pattern_cons p in
+  if consume_kw p Token.Kw_as then (
     let ntok = advance p in
     match ntok.Token.kind with
     | Token.Ident n ->
@@ -180,6 +181,16 @@ let rec parse_pattern p =
           (Ast.Pat_as (left, Ident.Intern.intern n))
           (Span.merge left.Ast.pat_span ntok.Token.span)
     | _ -> fail ntok.Token.span "expected identifier after as")
+  else left
+
+and parse_pattern_cons p =
+  let left = parse_pattern_atom p in
+  if (current p).Token.kind = Token.Binop Token.Op_cons then (
+    ignore (advance p);
+    let right = parse_pattern_cons p in
+    Ast.pat
+      (Ast.Pat_ctor (Ident.Intern.intern "Cons", [ left; right ]))
+      (Span.merge left.Ast.pat_span right.Ast.pat_span))
   else left
 
 and parse_pattern_atom p =
