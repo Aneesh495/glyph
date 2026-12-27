@@ -69,10 +69,39 @@ let test_cli_run () =
   let err_code = run_cmd (Printf.sprintf "%s run %s > /dev/null 2>&1" cli err_fixture) in
   check bool "run type_error exits non-zero" true (err_code <> 0)
 
+let test_cli_coverage () =
+  let input = Filename.temp_file "glyph_coverage" ".gl" in
+  let output = Filename.temp_file "glyph_coverage" ".txt" in
+  let write text = let oc = open_out input in output_string oc text; close_out oc in
+  let read () =
+    let ic = open_in output in
+    Fun.protect ~finally:(fun () -> close_in ic)
+      (fun () -> really_input_string ic (in_channel_length ic)) in
+  let run args = run_cmd (Printf.sprintf "%s coverage %s %s > %s 2>&1"
+    (Filename.quote cli) args (Filename.quote input) (Filename.quote output)) in
+  Fun.protect ~finally:(fun () -> Sys.remove input; Sys.remove output) (fun () ->
+    write "let f x = match x with | true when false -> 1 | false -> 2";
+    check int "finite coverage success" 0 (run "");
+    check string "exact guarded report"
+      "match 1: domain=2 unconditionally_uncovered=1\n  missing: true\n  arm 1: possible_new=1 guarded=true\n  arm 2: possible_new=1 guarded=false\n"
+      (read ());
+    check int "bounded unknown success" 0 (run "--budget 1");
+    check bool "unknown" true (String.starts_with ~prefix:"match 1: unknown" (read ()));
+    write "let f x = match x with | 0 -> 1";
+    check int "unbounded domain reports unknown" 0 (run "");
+    check bool "opaque unknown" true (String.starts_with ~prefix:"match 1: unknown" (read ()));
+    write "let x = 42";
+    check int "no match success" 0 (run "");
+    check string "no match report" "no match sites\n" (read ());
+    write "let x = 1 + true";
+    check bool "invalid program rejected" true (run "" <> 0);
+    check bool "invalid budget rejected" true (run "--budget 0" <> 0))
+
 let tests =
   [
     ("cli_parse", `Quick, test_cli_parse);
     ("cli_typecheck", `Quick, test_cli_typecheck);
     ("cli_compile_and_disasm", `Quick, test_cli_compile_and_disasm);
+    ("cli_coverage", `Quick, test_cli_coverage);
     ("cli_run", `Quick, test_cli_run);
   ]
