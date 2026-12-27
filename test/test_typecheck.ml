@@ -44,6 +44,52 @@ let test_occurs_check () =
   | Error diags -> check bool "has errors" true (List.length diags > 0)
   | Ok _ -> fail "expected occurs check error"
 
+
+let coverage_src ?(budget=4096) src =
+  match Parser.parse_program src with
+  | Error e -> fail ("parse: " ^ e.Parser.message)
+  | Ok prog ->
+      (match Infer.infer_program_with_matches prog with
+      | Error ds -> fail ("types: " ^ String.concat "\n" (List.map (fun d -> d.Diagnostic.message) ds))
+      | Ok (_, [ site ]) -> Coverage.analyze ~budget site
+      | Ok _ -> fail "expected one actual match site")
+let test_typed_match_coverage () =
+  (match coverage_src "let f x = match x with | true -> 1" with
+  | Coverage.Complete { domain_size; unconditionally_uncovered; first_uncovered; _ } ->
+      check int "Bool domain" 2 domain_size;
+      check int "one missing" 1 unconditionally_uncovered;
+      check bool "false witness" true (first_uncovered = Some (Coverage.Bool false))
+  | _ -> fail "expected finite Bool");
+  (match coverage_src "type Choice = Alpha | Beta\nlet f x = match x with | Alpha -> 1 | Beta -> 2 | Alpha -> 3" with
+  | Coverage.Complete { domain_size; rows; unconditionally_uncovered; _ } ->
+      check int "sum domain" 2 domain_size;
+      check int "fully covered" 0 unconditionally_uncovered;
+      check (list int) "first-match structural ownership" [1;1;0]
+        (List.map (fun r -> r.Coverage.possible_new_values) rows)
+  | _ -> fail "expected finite variant");
+  (match coverage_src "let f x = match x with | Some true -> 1 | None -> 2 | Some false when false -> 3" with
+  | Coverage.Complete { domain_size; unconditionally_uncovered; first_uncovered; rows; _ } ->
+      check int "Option Bool domain" 3 domain_size;
+      check int "guard does not establish coverage" 1 unconditionally_uncovered;
+      check (list int) "possible new values for guard" [1;1;1]
+        (List.map (fun r -> r.Coverage.possible_new_values) rows);
+      check string "present false witness" "Some(false)"
+        (Coverage.render_value (Option.get first_uncovered))
+  | _ -> fail "expected polymorphic finite variant");
+  (match coverage_src "let f x = match x with | (true, _) -> 1 | (false, true) -> 2" with
+  | Coverage.Complete { domain_size; unconditionally_uncovered; first_uncovered; _ } ->
+      check int "tuple domain" 4 domain_size;
+      check int "one tuple missing" 1 unconditionally_uncovered;
+      check string "tuple witness" "(false, false)"
+        (Coverage.render_value (Option.get first_uncovered))
+  | _ -> fail "expected finite tuple");
+  (match coverage_src "let f x = match x with | Nil -> 0 | Cons true xs -> 1" with
+  | Coverage.Unknown _ -> ()
+  | _ -> fail "recursive types must abstain");
+  (match coverage_src ~budget:3 "let f x = match x with | (true, true) -> 1 | (false, false) -> 2" with
+  | Coverage.Unknown _ -> ()
+  | _ -> fail "budget exhaustion must abstain")
+
 let test_or_pattern_binding_sets () =
   let good = "type Choice = Alpha Int | Beta Int\nlet f x = match x with | Alpha n | Beta n -> n" in
   (match typecheck_src good with
@@ -56,6 +102,33 @@ let test_or_pattern_binding_sets () =
       check bool "specific or-pattern diagnostic" true
         (List.exists (fun d -> String.starts_with ~prefix:"or-pattern" d.Diagnostic.message) ds)
 
+let test_literal_finite_coverage_oracle () =
+  (* All nonempty masks over four Boolean pairs, with two source rows and
+     independent guard flags. Literal masks encode semantics without using
+     Coverage.matches or its enumeration. *)
+  let values = ["(false, false)"; "(false, true)"; "(true, false)"; "(true, true)"] in
+  let pat mask =
+    List.filteri (fun i _ -> mask land (1 lsl i) <> 0) values |> String.concat " | "
+  in
+  let count mask = List.length (List.filteri (fun i _ -> mask land (1 lsl i) <> 0) values) in
+  for a = 1 to 15 do
+    for b = 1 to 15 do
+      List.iter (fun ga -> List.iter (fun gb ->
+        let guard g = if g then " when false" else "" in
+        let source = "let f x = match x with | " ^ pat a ^ guard ga ^
+                     " -> 1 | " ^ pat b ^ guard gb ^ " -> 2" in
+        let remaining1 = 15 land (lnot (if ga then 0 else a)) in
+        let remaining2 = remaining1 land (lnot (if gb then 0 else b)) in
+        match coverage_src source with
+        | Coverage.Complete { domain_size; rows; unconditionally_uncovered; _ } ->
+            check int "domain" 4 domain_size;
+            check (list int) "literal arm masks" [count a; count (b land remaining1)]
+              (List.map (fun r -> r.Coverage.possible_new_values) rows);
+            check int "literal uncovered mask" (count remaining2) unconditionally_uncovered
+        | _ -> fail "Boolean pair domain must be finite") [ false; true ]) [ false; true ]
+    done
+  done
+
 let tests =
   [
     ("hm_infer", `Quick, test_hm_infer);
@@ -65,4 +138,6 @@ let tests =
     ("unbound_error", `Quick, test_unbound_error);
     ("or_pattern_binding_sets", `Quick, test_or_pattern_binding_sets);
     ("occurs_check", `Quick, test_occurs_check);
+    ("literal_finite_coverage_oracle", `Quick, test_literal_finite_coverage_oracle);
+    ("typed_match_coverage", `Quick, test_typed_match_coverage);
   ]
