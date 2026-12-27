@@ -64,3 +64,11 @@ jobs:
           name: glyph-coverage-study-source
           path: dist/glyph-coverage-study-source.tar.gz
           if-no-files-found: error
+
+      - name: Verify full compiler source archive from a relocated checkout
+        run: opam exec -- bash scripts/verify_compiler_package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: glyph-compiler-source
+          path: dist/glyph-compiler-source.tar.gz
+          if-no-files-found: error
