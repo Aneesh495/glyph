@@ -1,0 +1,8 @@
+"use strict";
+const $=id=>document.getElementById(id);
+let data,active;
+function button(text,key,handler){const b=document.createElement("button");b.type="button";b.textContent=text;b.dataset.key=key;b.setAttribute("aria-pressed","false");b.onclick=handler;return b;}
+function showLevel(level){const v=active.levels.find(x=>x.level===level);for(const b of $("levels").querySelectorAll("button"))b.setAttribute("aria-pressed",String(Number(b.dataset.key)===level));$("bytes").textContent=String(v.bytecode_bytes);$("output").textContent=v.output;$("hash").textContent="Bytecode SHA-256: "+v.bytecode_sha256;$("disassembly").textContent=v.disassembly;}
+function showProgram(key){active=data.programs.find(x=>x.key===key);for(const b of $("programs").querySelectorAll("button"))b.setAttribute("aria-pressed",String(b.dataset.key===key));$("source").textContent=active.source;$("ast").textContent=active.ast;$("types").textContent=active.typecheck;$("coverage").textContent=active.coverage;showLevel(0);}
+async function start(){try{const r=await fetch("./capture.json");if(!r.ok)throw Error("Native capture unavailable");data=await r.json();for(const p of data.programs)$("programs").append(button(p.name,p.key,()=>showProgram(p.key)));for(let i=0;i<3;i++)$("levels").append(button("O"+i,String(i),()=>showLevel(i)));$("negative-source").textContent=data.negative.source;$("negative-diagnostic").textContent=data.negative.diagnostic;$("commit").textContent="Glyph "+data.compiler_version+" · Source "+data.source_commit;showProgram(data.programs[0].key);}catch(e){$("error").hidden=false;$("error").textContent="Native capture unavailable; no substitute compilation results are displayed.";}}
+start();

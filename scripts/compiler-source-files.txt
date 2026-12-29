@@ -94,6 +94,12 @@ lib/vm/object_.ml
 lib/vm/value.ml
 lib/vm/value.mli
 lib/vm/vm.ml
+pages-demo/app.js
+pages-demo/check.mjs
+pages-demo/index.html
+pages-demo/style.css
+pages-demo/test_source_pins.py
+scripts/build_pages_demo.py
 scripts/compiler-source-files.txt
 scripts/package_compiler.py
 scripts/test_verify_diagnostics.sh
