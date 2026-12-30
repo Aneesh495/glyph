@@ -83,9 +83,25 @@ let test_or_pattern_precedence () =
   | Error _ -> ()
   | Ok _ -> fail "missing alternative must be rejected"
 
+let test_pattern_source_spans () =
+  let src = "let f x = match x with | Cons(1, 2) -> 3 | (3, 4) -> 5 | () -> 0 | (y) -> 7" in
+  match Parser.parse_program src with
+  | Error e -> fail ("parse failed: " ^ e.Parser.message)
+  | Ok prog ->
+      (match List.hd prog.Ast.items with
+      | Ast.Item_let lb | Ast.Item_fn lb ->
+          (match lb.Ast.lb_body.Ast.expr_desc with
+          | Ast.Expr_match (_, cs) ->
+              check (list string) "complete pattern slices"
+                ["Cons(1, 2)"; "(3, 4)"; "()"; "(y)"]
+                (List.map (fun c -> Span.slice ~source:src c.Ast.case_pat.Ast.pat_span) cs)
+          | _ -> fail "expected match")
+      | _ -> fail "expected binding")
+
 let tests =
   [
     ("parse_let", `Quick, test_parse_let);
+    ("pattern_source_spans", `Quick, test_pattern_source_spans);
     ("parse_precedence", `Quick, test_parse_precedence);
     ("or_pattern_precedence", `Quick, test_or_pattern_precedence);
     ("parse_match", `Quick, test_parse_match);

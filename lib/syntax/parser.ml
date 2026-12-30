@@ -206,6 +206,7 @@ and parse_pattern_atom p =
       ignore (advance p);
       let id = Ident.Intern.intern name in
       let args = ref [] in
+      let end_span = ref tok.Token.span in
       if check_kind p Token.LParen then (
         ignore (advance p);
         if not (check_kind p Token.RParen) then (
@@ -216,26 +217,26 @@ and parse_pattern_atom p =
             while consume_kind p Token.Comma do
               args := parse_pattern p :: !args
             done;
-            ignore (expect_kind p Token.RParen);
+            let close = expect_kind p Token.RParen in
+            end_span := close.Token.span;
             args := List.rev !args
           ) else (
-            ignore (expect_kind p Token.RParen);
+            let close = expect_kind p Token.RParen in
+            end_span := close.Token.span;
             args := [ first ]
           )
         ) else (
-          ignore (expect_kind p Token.RParen);
+          let close = expect_kind p Token.RParen in
+          end_span := close.Token.span;
           args := [ Ast.pat (Ast.Pat_lit Ast.Lit_unit) tok.Token.span ]
         )
       );
       while is_pat_atom (current p) do
-        args := !args @ [ parse_pattern_atom p ]
+        let arg = parse_pattern_atom p in
+        end_span := arg.Ast.pat_span;
+        args := !args @ [ arg ]
       done;
-      let end_span =
-        match !args with
-        | [] -> tok.Token.span
-        | xs -> (List.hd (List.rev xs)).Ast.pat_span
-      in
-      Ast.pat (Ast.Pat_ctor (id, !args)) (Span.merge tok.Token.span end_span)
+      Ast.pat (Ast.Pat_ctor (id, !args)) (Span.merge tok.Token.span !end_span)
   | Token.Int n ->
       ignore (advance p);
       Ast.pat (Ast.Pat_lit (Ast.Lit_int n)) tok.Token.span
@@ -256,8 +257,9 @@ and parse_pattern_atom p =
       Ast.pat (Ast.Pat_lit (Ast.Lit_bool false)) tok.Token.span
   | Token.LParen ->
       ignore (advance p);
-      if consume_kind p Token.RParen then
-        Ast.pat (Ast.Pat_lit Ast.Lit_unit) tok.Token.span
+      if check_kind p Token.RParen then
+        let close = expect_kind p Token.RParen in
+        Ast.pat (Ast.Pat_lit Ast.Lit_unit) (Span.merge tok.Token.span close.Token.span)
       else
         let first = parse_pattern p in
         if consume_kind p Token.Comma then (
@@ -266,11 +268,11 @@ and parse_pattern_atom p =
           while consume_kind p Token.Comma do
             ps := parse_pattern p :: !ps
           done;
-          ignore (expect_kind p Token.RParen);
-          Ast.pat (Ast.Pat_tuple (List.rev !ps)) tok.Token.span)
+          let close = expect_kind p Token.RParen in
+          Ast.pat (Ast.Pat_tuple (List.rev !ps)) (Span.merge tok.Token.span close.Token.span))
         else (
-          ignore (expect_kind p Token.RParen);
-          first)
+          let close = expect_kind p Token.RParen in
+          Ast.pat first.Ast.pat_desc (Span.merge tok.Token.span close.Token.span))
   | _ -> fail tok.Token.span "expected pattern"
 
 let is_atom_start tok =
