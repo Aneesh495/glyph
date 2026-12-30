@@ -1,10 +1,12 @@
 (** Bounded finite coverage of actual typechecked Glyph match sites.
     Reports unconditional structural coverage only: a guard may still fail.
-    No new unification; opaque, recursive or oversized domains abstain. *)
+    No new unification; opaque, recursive or oversized domains abstain.
+    Optional integer partitions count observational equivalence cells, not values. *)
 
 type value =
   | Unit
   | Bool of bool
+  | Int of int64
   | Tuple of value list
   | Constructor of Ident.t * value list
 
@@ -19,12 +21,16 @@ type report =
   | Unknown of string
   | Complete of { domain_size : int; rows : row_summary list;
                   unconditionally_uncovered : int; first_uncovered : value option }
+  | Integer_partitions of { cell_count : int; rows : row_summary list;
+                            unconditionally_uncovered_cells : int;
+                            first_uncovered : value option }
 
 exception Unsupported of string
 
 type shape =
   | SUnit
   | SBool
+  | SInt of int64 list
   | STuple of shape list
   | SVariant of (Ident.t * shape list) list
 
@@ -45,7 +51,7 @@ let type_application t =
   in
   go [] t
 
-let shape_of_type env ty =
+let shape_of_type ?int_atoms env ty =
   let nodes = ref 0 in
   let rec go ancestors depth ty =
     incr nodes;
@@ -54,6 +60,10 @@ let shape_of_type env ty =
     match Ty.repr ty with
     | Ty.TUnit -> SUnit
     | Ty.TBool -> SBool
+    | Ty.TInt ->
+        (match int_atoms with
+        | Some atoms -> SInt atoms
+        | None -> raise (Unsupported "opaque or unbounded scrutinee type"))
     | Ty.TTuple fields -> STuple (List.map descend fields)
     | other ->
         (match type_application other with
@@ -90,6 +100,10 @@ let cardinality ~budget shape =
   let rec count = function
     | SUnit -> 1
     | SBool -> if budget < 2 then raise (Unsupported "finite domain exceeds budget") else 2
+    | SInt atoms ->
+        let n = List.length atoms in
+        if n > budget then raise (Unsupported "integer partition exceeds budget");
+        n
     | STuple xs -> List.fold_left (fun a x -> checked_product a (count x)) 1 xs
     | SVariant ctors ->
         List.fold_left (fun a (_,xs) -> checked_sum a (count (STuple xs))) 0 ctors
@@ -101,6 +115,7 @@ let cardinality ~budget shape =
 let rec enumerate = function
   | SUnit -> [Unit]
   | SBool -> [Bool false; Bool true]
+  | SInt atoms -> List.map (fun i -> Int i) atoms
   | STuple xs -> List.map (fun fields -> Tuple fields) (product xs)
   | SVariant ctors -> List.concat_map (fun (ctor,xs) ->
       List.map (fun fields -> Constructor (ctor,fields)) (product xs)) ctors
@@ -118,6 +133,7 @@ let rec matches (p : Ast.pat) value =
   | (Ast.Pat_wild | Ast.Pat_var _), _ -> true
   | Ast.Pat_lit Ast.Lit_unit, Unit -> true
   | Ast.Pat_lit (Ast.Lit_bool a), Bool b -> a=b
+  | Ast.Pat_lit (Ast.Lit_int a), Int b -> Int64.equal a b
   | Ast.Pat_ctor (a,ps), Constructor (b,vs) ->
       Ident.equal a b && List.length ps = List.length vs && List.for_all2 matches ps vs
   | Ast.Pat_tuple ps, Tuple vs ->
@@ -142,13 +158,45 @@ let pattern_work cases =
   List.iter (fun (c : Ast.case) -> visit 0 c.case_pat) cases;
   !nodes
 
-let analyze_with_match_checks ?(budget=4096) (site : Infer.match_site) =
+module Integer_set = Set.Make (Int64)
+
+(* A finite set of tested integer literals plus the complement forms an
+   exact partition for structural patterns. The complement is represented
+   by a concrete unused integer; guards remain deliberately unresolved.
+   Collecting literals globally can refine multiple integer fields more
+   than necessary, but never merges distinguishable observations. *)
+let integer_atoms cases =
+  let rec visit acc (p : Ast.pat) =
+    match p.pat_desc with
+    | Ast.Pat_lit (Ast.Lit_int i) -> Integer_set.add i acc
+    | Ast.Pat_ctor (_, xs) | Ast.Pat_tuple xs -> List.fold_left visit acc xs
+    | Ast.Pat_or (a,b) -> visit (visit acc a) b
+    | Ast.Pat_as (inner,_) | Ast.Pat_annotate (inner,_) -> visit acc inner
+    | _ -> acc
+  in
+  let literals = List.fold_left (fun acc (c : Ast.case) -> visit acc c.case_pat)
+      Integer_set.empty cases in
+  let rec other n =
+    if Integer_set.mem n literals then other (Int64.succ n) else n in
+  Integer_set.elements literals @ [other 0L]
+
+let rec has_integer_partition = function
+  | SInt _ -> true
+  | STuple xs -> List.exists has_integer_partition xs
+  | SVariant ctors ->
+      List.exists (fun (_,xs) -> List.exists has_integer_partition xs) ctors
+  | SUnit | SBool -> false
+
+let analyze_with_match_checks ?(budget=4096) ?(integer_partitions=false)
+    (site : Infer.match_site) =
   if budget < 1 || budget > 65536 then invalid_arg "coverage budget must be 1..65536";
   let checks = ref 0 in
   let report = try
-    let shape = shape_of_type site.match_env site.scrutinee_type in
-    let domain_size = cardinality ~budget shape in
     let work = pattern_work site.match_cases in
+    let int_atoms =
+      if integer_partitions then Some (integer_atoms site.match_cases) else None in
+    let shape = shape_of_type ?int_atoms site.match_env site.scrutinee_type in
+    let domain_size = cardinality ~budget shape in
     if domain_size <> 0 && work > 1_000_000 / domain_size then
       raise (Unsupported "pattern/domain work exceeds cap");
     let remaining = ref (enumerate shape) in
@@ -167,16 +215,23 @@ let analyze_with_match_checks ?(budget=4096) (site : Infer.match_site) =
       in
       { arm_span=case.case_span; guarded; possible_new_values=List.length possible;
         first_possible=List.nth_opt possible 0 }) site.match_cases in
-    Complete { domain_size; rows; unconditionally_uncovered=List.length !remaining;
-               first_uncovered=List.nth_opt !remaining 0 }
+    if has_integer_partition shape then
+      Integer_partitions { cell_count=domain_size; rows;
+                           unconditionally_uncovered_cells=List.length !remaining;
+                           first_uncovered=List.nth_opt !remaining 0 }
+    else
+      Complete { domain_size; rows; unconditionally_uncovered=List.length !remaining;
+                 first_uncovered=List.nth_opt !remaining 0 }
   with Unsupported reason -> Unknown reason in
   (report, !checks)
 
-let analyze ?(budget=4096) site = fst (analyze_with_match_checks ~budget site)
+let analyze ?(budget=4096) ?(integer_partitions=false) site =
+  fst (analyze_with_match_checks ~budget ~integer_partitions site)
 
 let rec render_value = function
   | Unit -> "()"
   | Bool b -> string_of_bool b
+  | Int i -> Int64.to_string i
   | Tuple xs -> "(" ^ String.concat ", " (List.map render_value xs) ^ ")"
   | Constructor (name,[]) -> Ident.name name
   | Constructor (name,xs) -> Ident.name name ^ "(" ^

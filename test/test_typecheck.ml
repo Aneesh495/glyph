@@ -45,15 +45,16 @@ let test_occurs_check () =
   | Ok _ -> fail "expected occurs check error"
 
 
-let coverage_src_with_checks ?(budget=4096) src =
+let coverage_src_with_checks ?(budget=4096) ?(integer_partitions=false) src =
   match Parser.parse_program src with
   | Error e -> fail ("parse: " ^ e.Parser.message)
   | Ok prog ->
       (match Infer.infer_program_with_matches prog with
       | Error ds -> fail ("types: " ^ String.concat "\n" (List.map (fun d -> d.Diagnostic.message) ds))
-      | Ok (_, [ site ]) -> Coverage.analyze_with_match_checks ~budget site
+      | Ok (_, [ site ]) -> Coverage.analyze_with_match_checks ~budget ~integer_partitions site
       | Ok _ -> fail "expected one actual match site")
-let coverage_src ?(budget=4096) src = fst (coverage_src_with_checks ~budget src)
+let coverage_src ?(budget=4096) ?(integer_partitions=false) src =
+  fst (coverage_src_with_checks ~budget ~integer_partitions src)
 let test_typed_match_coverage () =
   (match coverage_src "let f x = match x with | true -> 1" with
   | Coverage.Complete { domain_size; unconditionally_uncovered; first_uncovered; _ } ->
@@ -138,6 +139,66 @@ let test_literal_finite_coverage_oracle () =
   check int "literal prior double-pass count" 9360 !old_checks;
   check int "actual single-pass count" 6240 !new_checks
 
+let test_integer_partition_coverage () =
+  let analyze = coverage_src ~integer_partitions:true in
+  (match analyze "let f x = match x with | 0 -> 1 | _ -> 2" with
+  | Coverage.Integer_partitions { cell_count; rows; unconditionally_uncovered_cells; _ } ->
+      check int "literal and complement cells" 2 cell_count;
+      check (list int) "ownership cells" [1;1]
+        (List.map (fun r -> r.Coverage.possible_new_values) rows);
+      check int "fully covered" 0 unconditionally_uncovered_cells
+  | _ -> fail "expected exact integer partitions");
+  (match analyze "let f x = match x with | (0, true) -> 1 | (1, _) when false -> 2 | (0, false) -> 3" with
+  | Coverage.Integer_partitions { cell_count; rows; unconditionally_uncovered_cells; first_uncovered } ->
+      check int "integer/Boolean cells" 6 cell_count;
+      check (list int) "guarded cells remain possible" [1;2;1]
+        (List.map (fun r -> r.Coverage.possible_new_values) rows);
+      check int "unconditionally uncovered cells" 4 unconditionally_uncovered_cells;
+      check string "concrete uncovered witness" "(1, false)"
+        (Coverage.render_value (Option.get first_uncovered))
+  | _ -> fail "expected tuple partitions");
+  (match analyze "let f x = match x with | Some 0 -> 1 | None -> 2" with
+  | Coverage.Integer_partitions { cell_count; unconditionally_uncovered_cells; first_uncovered; _ } ->
+      check int "Option integer cells" 3 cell_count;
+      check int "one uncovered cell" 1 unconditionally_uncovered_cells;
+      check string "complement witness" "Some(1)" (Coverage.render_value (Option.get first_uncovered))
+  | _ -> fail "expected variant partitions");
+  (match coverage_src ~integer_partitions:true ~budget:1 "let f x = match x with | 0 -> 1" with
+  | Coverage.Unknown _ -> ()
+  | _ -> fail "partition budget must be enforced");
+  (match analyze "let f x = match x with | Nil -> 0 | Cons 0 xs -> 1" with
+  | Coverage.Unknown _ -> ()
+  | _ -> fail "recursive domain must abstain")
+
+let test_integer_partition_literal_oracle () =
+  let count mask =
+    List.length (List.filter (fun bit -> mask land (1 lsl bit) <> 0) [0;1;2;3]) in
+  let pattern mask =
+    List.filter_map (fun i -> if mask land (1 lsl i) <> 0 then Some (string_of_int i) else None)
+      [0;1;2] |> String.concat " | " in
+  for a = 1 to 7 do
+    for b = 1 to 7 do
+      if (a lor b) = 7 then
+        List.iter (fun ga -> List.iter (fun gb ->
+          let guard flag = if flag then " when false" else "" in
+          let source = "let f x = match x with | " ^ pattern a ^ guard ga ^
+                       " -> 1 | " ^ pattern b ^ guard gb ^ " -> 2" in
+          let remaining1 = 15 land (lnot (if ga then 0 else a)) in
+          let remaining2 = remaining1 land (lnot (if gb then 0 else b)) in
+          match coverage_src ~integer_partitions:true source with
+          | Coverage.Integer_partitions r ->
+              check int "three literals and complement" 4 r.cell_count;
+              check (list int) "literal masks agree" [count a; count (b land remaining1)]
+                (List.map (fun row -> row.Coverage.possible_new_values) r.rows);
+              check int "uncovered cells" (count remaining2) r.unconditionally_uncovered_cells;
+              let witness = List.find (fun i -> remaining2 land (1 lsl i) <> 0) [0;1;2;3] in
+              check string "independent witness" (string_of_int witness)
+                (Coverage.render_value (Option.get r.first_uncovered))
+          | _ -> fail "integer partition oracle expected a finite quotient")
+          [false;true]) [false;true]
+    done
+  done
+
 let tests =
   [
     ("hm_infer", `Quick, test_hm_infer);
@@ -149,4 +210,6 @@ let tests =
     ("occurs_check", `Quick, test_occurs_check);
     ("literal_finite_coverage_oracle", `Quick, test_literal_finite_coverage_oracle);
     ("typed_match_coverage", `Quick, test_typed_match_coverage);
+    ("integer_partition_coverage", `Quick, test_integer_partition_coverage);
+    ("integer_partition_literal_oracle", `Quick, test_integer_partition_literal_oracle);
   ]

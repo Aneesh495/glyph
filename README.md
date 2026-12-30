@@ -176,3 +176,16 @@ to compare the manifest with tracked source, produce byte-identical
 archives, rebuild and run the normal native suite after relocation,
 install the compiler, and repeat the nested guard/coverage CLI acceptance.
 The compiler and dependencies must be installed separately as documented.
+
+
+### Exact integer pattern partitions
+
+`glyph coverage --integer-partitions source.gl` extends the finite typed
+coverage reporter with a bounded equivalence partition for integer literals.
+Each literal occurring in the match is a singleton, and all other integer
+values form one class represented by an actual unused integer. Tuple and
+nonrecursive algebraic types combine these classes. The report distinguishes
+partition cells (not concrete value counts) from finite domains, and guarded
+arms remain possible rather than unconditionally covered. Recursive or opaque
+types and over-budget products still report unknown. The default coverage
+command retains its prior finite-only behavior.
