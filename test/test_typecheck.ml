@@ -199,6 +199,33 @@ let test_integer_partition_literal_oracle () =
     done
   done
 
+let test_position_integer_partitions () =
+  let analyze = coverage_src ~integer_partitions:true in
+  (match analyze "let f x = match x with | (0, 10) -> 1 | (1, _) -> 2 | (_, 20) when false -> 3" with
+  | Coverage.Integer_partitions r ->
+      check int "independent integer fields" 9 r.cell_count;
+      check (list int) "position-specific arm cells" [1;3;2]
+        (List.map (fun row -> row.Coverage.possible_new_values) r.rows);
+      check int "uncovered field cells" 5 r.unconditionally_uncovered_cells;
+      check string "position-specific witness" "(0, 20)"
+        (Coverage.render_value (Option.get r.first_uncovered))
+  | _ -> fail "expected per-field integer partitions");
+  (match analyze "type Choice = Alpha Int | Beta Int\nlet f x = match x with | Alpha 0 -> 1 | Beta 10 -> 2 | Alpha _ when false -> 3" with
+  | Coverage.Integer_partitions r ->
+      check int "constructor-local atoms" 4 r.cell_count;
+      check (list int) "constructor-specific counts" [1;1;1]
+        (List.map (fun row -> row.Coverage.possible_new_values) r.rows);
+      check int "constructor complements remain" 2 r.unconditionally_uncovered_cells
+  | _ -> fail "expected independent variant partitions");
+  (match coverage_src ~integer_partitions:true ~budget:64
+        "let f x = match x with | (0, 1, 2, 3, 4) -> 1 | _ -> 0" with
+  | Coverage.Integer_partitions r ->
+      check int "five independent literal fields fit budget" 32 r.cell_count;
+      check (list int) "literal tuple and remainder" [1;31]
+        (List.map (fun row -> row.Coverage.possible_new_values) r.rows);
+      check int "full tuple cover" 0 r.unconditionally_uncovered_cells
+  | _ -> fail "independent field refinement should fit the 64-cell budget")
+
 let tests =
   [
     ("hm_infer", `Quick, test_hm_infer);
@@ -212,4 +239,5 @@ let tests =
     ("typed_match_coverage", `Quick, test_typed_match_coverage);
     ("integer_partition_coverage", `Quick, test_integer_partition_coverage);
     ("integer_partition_literal_oracle", `Quick, test_integer_partition_literal_oracle);
+    ("position_integer_partitions", `Quick, test_position_integer_partitions);
   ]

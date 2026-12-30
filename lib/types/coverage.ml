@@ -51,20 +51,22 @@ let type_application t =
   in
   go [] t
 
+type field_path_step = Tuple_field of int | Constructor_field of Ident.t * int
+
 let shape_of_type ?int_atoms env ty =
   let nodes = ref 0 in
-  let rec go ancestors depth ty =
+  let rec go ancestors depth path ty =
     incr nodes;
     if depth > 32 || !nodes > 8192 then raise (Unsupported "type shape exceeds expansion limit");
-    let descend = go ancestors (depth+1) in
     match Ty.repr ty with
     | Ty.TUnit -> SUnit
     | Ty.TBool -> SBool
     | Ty.TInt ->
         (match int_atoms with
-        | Some atoms -> SInt atoms
+        | Some atoms -> SInt (atoms path)
         | None -> raise (Unsupported "opaque or unbounded scrutinee type"))
-    | Ty.TTuple fields -> STuple (List.map descend fields)
+    | Ty.TTuple fields -> STuple (List.mapi (fun i t ->
+        go ancestors (depth+1) (Tuple_field i :: path) t) fields)
     | other ->
         (match type_application other with
         | None -> raise (Unsupported "opaque or unbounded scrutinee type")
@@ -82,13 +84,14 @@ let shape_of_type ?int_atoms env ty =
                   let fields,_ = Ty.peel_arrows scheme_body in
                   if List.length fields <> ctor.arity then
                     raise (Unsupported "invalid constructor arity");
-                  (ctor.name, List.map (fun t -> go (name::ancestors) (depth+1)
+                  (ctor.name, List.mapi (fun i t -> go (name::ancestors) (depth+1)
+                                           (Constructor_field (ctor.name,i) :: path)
                                            (substitute bindings t)) fields)
                 in
                 SVariant (List.map shape_ctor constructors)
             | _ -> raise (Unsupported "abstract or unknown type"))
   in
-  go [] 0 ty
+  go [] 0 [] ty
 
 let cardinality ~budget shape =
   let checked_sum a b =
@@ -159,26 +162,38 @@ let pattern_work cases =
   !nodes
 
 module Integer_set = Set.Make (Int64)
+module Field_map = Map.Make (struct
+  type t = field_path_step list
+  let compare = Stdlib.compare
+end)
 
-(* A finite set of tested integer literals plus the complement forms an
-   exact partition for structural patterns. The complement is represented
-   by a concrete unused integer; guards remain deliberately unresolved.
-   Collecting literals globally can refine multiple integer fields more
-   than necessary, but never merges distinguishable observations. *)
+(* A structural path identifies one tuple field or constructor field.
+   Only literals tested at that path split its integer universe. Other
+   fields and other constructors contribute independent complement cells.
+   Or-patterns and aliases retain all tests at the same path. *)
 let integer_atoms cases =
-  let rec visit acc (p : Ast.pat) =
+  let rec visit path acc (p : Ast.pat) =
     match p.pat_desc with
-    | Ast.Pat_lit (Ast.Lit_int i) -> Integer_set.add i acc
-    | Ast.Pat_ctor (_, xs) | Ast.Pat_tuple xs -> List.fold_left visit acc xs
-    | Ast.Pat_or (a,b) -> visit (visit acc a) b
-    | Ast.Pat_as (inner,_) | Ast.Pat_annotate (inner,_) -> visit acc inner
+    | Ast.Pat_lit (Ast.Lit_int i) ->
+        let old = Option.value (Field_map.find_opt path acc) ~default:Integer_set.empty in
+        Field_map.add path (Integer_set.add i old) acc
+    | Ast.Pat_ctor (ctor,xs) ->
+        List.fold_left (fun acc (i,p) ->
+          visit (Constructor_field (ctor,i) :: path) acc p) acc (List.mapi (fun i p -> i,p) xs)
+    | Ast.Pat_tuple xs ->
+        List.fold_left (fun acc (i,p) ->
+          visit (Tuple_field i :: path) acc p) acc (List.mapi (fun i p -> i,p) xs)
+    | Ast.Pat_or (a,b) -> visit path (visit path acc a) b
+    | Ast.Pat_as (inner,_) | Ast.Pat_annotate (inner,_) -> visit path acc inner
     | _ -> acc
   in
-  let literals = List.fold_left (fun acc (c : Ast.case) -> visit acc c.case_pat)
-      Integer_set.empty cases in
-  let rec other n =
-    if Integer_set.mem n literals then other (Int64.succ n) else n in
-  Integer_set.elements literals @ [other 0L]
+  let by_path = List.fold_left (fun acc (c : Ast.case) -> visit [] acc c.case_pat)
+      Field_map.empty cases in
+  fun path ->
+    let literals = Option.value (Field_map.find_opt path by_path) ~default:Integer_set.empty in
+    let rec other n =
+      if Integer_set.mem n literals then other (Int64.succ n) else n in
+    Integer_set.elements literals @ [other 0L]
 
 let rec has_integer_partition = function
   | SInt _ -> true

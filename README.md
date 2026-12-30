@@ -182,9 +182,10 @@ The compiler and dependencies must be installed separately as documented.
 
 `glyph coverage --integer-partitions source.gl` extends the finite typed
 coverage reporter with a bounded equivalence partition for integer literals.
-Each literal occurring in the match is a singleton, and all other integer
-values form one class represented by an actual unused integer. Tuple and
-nonrecursive algebraic types combine these classes. The report distinguishes
+At each structural tuple or constructor field, each literal tested at that
+position is a singleton; all other integers form one class represented by an
+actual unused integer at that position. Tuple and nonrecursive algebraic
+types combine only their local classes, avoiding unrelated refinements. The report distinguishes
 partition cells (not concrete value counts) from finite domains, and guarded
 arms remain possible rather than unconditionally covered. Recursive or opaque
 types and over-budget products still report unknown. The default coverage
