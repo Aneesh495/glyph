@@ -40,6 +40,8 @@ def reviewed_sources(root=ROOT):
 
 
 def build(binary, out):
+    from verify_integer_partitions import capture_field_cases
+
     sources = reviewed_sources()
 
     def run(*args, reject=False):
@@ -75,6 +77,8 @@ def build(binary, out):
                                "output": native})
             cases.append({"key": key, "name": name, "source": sources[path], "source_sha256": PINS[path],
                           "ast": parsed, "typecheck": types, "coverage": coverage, "levels": levels})
+        field_cases = capture_field_cases(binary, Path(temp) / "integer-fields.gl")
+        assert sum(case["cells"] for case in field_cases) == 45
     bad = run("typecheck", BAD, reject=True)
     assert reviewed_sources() == sources
     source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
@@ -83,7 +87,7 @@ def build(binary, out):
         shutil.copyfile(ROOT / "pages-demo" / name, out / name)
     (out / "capture.json").write_text(json.dumps(
         {"source_commit": source, "compiler_version": run("--version").strip(),
-         "programs": cases, "negative": {"source": sources[BAD], "diagnostic": bad}}, indent=2
+         "programs": cases, "integer_coverage": field_cases, "negative": {"source": sources[BAD], "diagnostic": bad}}, indent=2
     ) + "\n")
 
 
