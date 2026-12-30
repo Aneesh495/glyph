@@ -24,6 +24,7 @@ for level in 0 1 2; do
   test "$("$prefix/bin/glyph" run --opt-level "$level" "$fixture")" = 101
 done
 "$prefix/bin/glyph" coverage "$fixture" | grep -Fx 'match 1: domain=8 unconditionally_uncovered=0'
+python3 "$work/extracted/glyph/scripts/verify_integer_partitions.py" "$prefix/bin/glyph"
 mkdir -p "$root/dist"
 cp "$work/a.tar.gz" "$root/dist/glyph-compiler-source.tar.gz"
 echo 'Full compiler source archive reproduced; relocated tests and installed acceptance passed.'
