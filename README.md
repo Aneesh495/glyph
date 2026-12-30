@@ -190,3 +190,5 @@ partition cells (not concrete value counts) from finite domains, and guarded
 arms remain possible rather than unconditionally covered. Recursive or opaque
 types and over-budget products still report unknown. The default coverage
 command retains its prior finite-only behavior.
+
+The installed field-local coverage verifier exercises all 45 representatives of three independent tuple, constructor, and five-field domains at O0/O1/O2. It independently checks each arm's remaining cells, genuine uncovered match failures, exact budget boundaries and conservative default-mode abstentions. These checks run again from the relocated source package.
