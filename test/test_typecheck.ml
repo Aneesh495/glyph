@@ -45,14 +45,15 @@ let test_occurs_check () =
   | Ok _ -> fail "expected occurs check error"
 
 
-let coverage_src ?(budget=4096) src =
+let coverage_src_with_checks ?(budget=4096) src =
   match Parser.parse_program src with
   | Error e -> fail ("parse: " ^ e.Parser.message)
   | Ok prog ->
       (match Infer.infer_program_with_matches prog with
       | Error ds -> fail ("types: " ^ String.concat "\n" (List.map (fun d -> d.Diagnostic.message) ds))
-      | Ok (_, [ site ]) -> Coverage.analyze ~budget site
+      | Ok (_, [ site ]) -> Coverage.analyze_with_match_checks ~budget site
       | Ok _ -> fail "expected one actual match site")
+let coverage_src ?(budget=4096) src = fst (coverage_src_with_checks ~budget src)
 let test_typed_match_coverage () =
   (match coverage_src "let f x = match x with | true -> 1" with
   | Coverage.Complete { domain_size; unconditionally_uncovered; first_uncovered; _ } ->
@@ -111,6 +112,7 @@ let test_literal_finite_coverage_oracle () =
     List.filteri (fun i _ -> mask land (1 lsl i) <> 0) values |> String.concat " | "
   in
   let count mask = List.length (List.filteri (fun i _ -> mask land (1 lsl i) <> 0) values) in
+  let old_checks = ref 0 and new_checks = ref 0 in
   for a = 1 to 15 do
     for b = 1 to 15 do
       List.iter (fun ga -> List.iter (fun gb ->
@@ -119,7 +121,12 @@ let test_literal_finite_coverage_oracle () =
                      " -> 1 | " ^ pat b ^ guard gb ^ " -> 2" in
         let remaining1 = 15 land (lnot (if ga then 0 else a)) in
         let remaining2 = remaining1 land (lnot (if gb then 0 else b)) in
-        match coverage_src source with
+        let report, actual_checks = coverage_src_with_checks source in
+        let previous_checks = 4 * (if ga then 1 else 2) + count remaining1 * (if gb then 1 else 2) in
+        check int "one predicate per remaining value" (4 + count remaining1) actual_checks;
+        old_checks := !old_checks + previous_checks;
+        new_checks := !new_checks + actual_checks;
+        match report with
         | Coverage.Complete { domain_size; rows; unconditionally_uncovered; _ } ->
             check int "domain" 4 domain_size;
             check (list int) "literal arm masks" [count a; count (b land remaining1)]
@@ -127,7 +134,9 @@ let test_literal_finite_coverage_oracle () =
             check int "literal uncovered mask" (count remaining2) unconditionally_uncovered
         | _ -> fail "Boolean pair domain must be finite") [ false; true ]) [ false; true ]
     done
-  done
+  done;
+  check int "literal prior double-pass count" 9360 !old_checks;
+  check int "actual single-pass count" 6240 !new_checks
 
 let tests =
   [

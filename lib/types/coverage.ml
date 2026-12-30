@@ -142,9 +142,10 @@ let pattern_work cases =
   List.iter (fun (c : Ast.case) -> visit 0 c.case_pat) cases;
   !nodes
 
-let analyze ?(budget=4096) (site : Infer.match_site) =
+let analyze_with_match_checks ?(budget=4096) (site : Infer.match_site) =
   if budget < 1 || budget > 65536 then invalid_arg "coverage budget must be 1..65536";
-  try
+  let checks = ref 0 in
+  let report = try
     let shape = shape_of_type site.match_env site.scrutinee_type in
     let domain_size = cardinality ~budget shape in
     let work = pattern_work site.match_cases in
@@ -152,15 +153,26 @@ let analyze ?(budget=4096) (site : Infer.match_site) =
       raise (Unsupported "pattern/domain work exceeds cap");
     let remaining = ref (enumerate shape) in
     let rows = List.map (fun (case : Ast.case) ->
-      let possible = List.filter (matches case.case_pat) !remaining in
       let guarded = Option.is_some case.case_guard in
-      if not guarded then
-        remaining := List.filter (fun v -> not (matches case.case_pat v)) !remaining;
+      let matched v = incr checks; matches case.case_pat v in
+      (* An unconditional row partitions the current domain in one pass.
+         Guarded rows only report possible values and do not remove them.
+         Both operations preserve canonical witness order. *)
+      let possible =
+        if guarded then List.filter matched !remaining
+        else
+          let yes,no = List.partition matched !remaining in
+          remaining := no;
+          yes
+      in
       { arm_span=case.case_span; guarded; possible_new_values=List.length possible;
         first_possible=List.nth_opt possible 0 }) site.match_cases in
     Complete { domain_size; rows; unconditionally_uncovered=List.length !remaining;
                first_uncovered=List.nth_opt !remaining 0 }
-  with Unsupported reason -> Unknown reason
+  with Unsupported reason -> Unknown reason in
+  (report, !checks)
+
+let analyze ?(budget=4096) site = fst (analyze_with_match_checks ~budget site)
 
 let rec render_value = function
   | Unit -> "()"
