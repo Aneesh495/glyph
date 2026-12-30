@@ -106,6 +106,7 @@ scripts/test_verify_diagnostics.sh
 scripts/test_verify_fingerprints.sh
 scripts/verify.sh
 scripts/verify_compiler_package.sh
+scripts/verify_integer_partitions.py
 std/prelude.gl
 study/coverage/README.md
 study/coverage/coverage_cli.ml
