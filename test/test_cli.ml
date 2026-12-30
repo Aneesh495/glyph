@@ -90,6 +90,10 @@ let test_cli_coverage () =
     write "let f x = match x with | 0 -> 1";
     check int "unbounded domain reports unknown" 0 (run "");
     check bool "opaque unknown" true (String.starts_with ~prefix:"match 1: unknown" (read ()));
+    check int "integer partition opt-in success" 0 (run "--integer-partitions");
+    check string "partition counts and actual witness"
+      "match 1: integer_partition_cells=2 unconditionally_uncovered_cells=1\n  missing representative: 1\n  arm 1: possible_new_cells=1 guarded=false\n"
+      (read ());
     write "let x = 42";
     check int "no match success" 0 (run "");
     check string "no match report" "no match sites\n" (read ());

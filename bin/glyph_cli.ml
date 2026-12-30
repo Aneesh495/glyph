@@ -38,7 +38,7 @@ let cmd_typecheck file =
           List.iter (fun d -> emit_diag d source) diags;
           Error "typecheck failed")
 
-let cmd_coverage budget file =
+let cmd_coverage budget integer_partitions file =
   if budget < 1 || budget > 65536 then Error "coverage budget must be 1..65536"
   else
     let source = read_file file in
@@ -55,8 +55,16 @@ let cmd_coverage budget file =
             if sites = [] then Printf.printf "no match sites\n";
             List.iteri (fun index site ->
               Printf.printf "match %d: " (index + 1);
-              match Coverage.analyze ~budget site with
+              match Coverage.analyze ~budget ~integer_partitions site with
               | Coverage.Unknown reason -> Printf.printf "unknown (%s)\n" reason
+              | Coverage.Integer_partitions r ->
+                  Printf.printf "integer_partition_cells=%d unconditionally_uncovered_cells=%d\n"
+                    r.cell_count r.unconditionally_uncovered_cells;
+                  Option.iter (fun v -> Printf.printf "  missing representative: %s\n" (Coverage.render_value v))
+                    r.first_uncovered;
+                  List.iteri (fun i (row : Coverage.row_summary) ->
+                    Printf.printf "  arm %d: possible_new_cells=%d guarded=%b\n"
+                      (i+1) row.possible_new_values row.guarded) r.rows
               | Coverage.Complete r ->
                   Printf.printf "domain=%d unconditionally_uncovered=%d\n"
                     r.domain_size r.unconditionally_uncovered;
@@ -186,6 +194,10 @@ let output_arg =
 let budget_arg =
   Arg.(value & opt int 4096 & info ["budget"] ~doc:"Maximum finite values to enumerate." ~docv:"N")
 
+let integer_partitions_arg =
+  Arg.(value & flag & info ["integer-partitions"]
+    ~doc:"Use exact literal equivalence cells for integer patterns; counts are cells, not integer values.")
+
 (* Commands *)
 let parse_cmd =
   Cmd.v
@@ -200,7 +212,7 @@ let typecheck_cmd =
 let coverage_cmd =
   Cmd.v
     (Cmd.info "coverage" ~doc:"Report bounded unconditional pattern coverage without executing the program")
-    Term.(const cmd_coverage $ budget_arg $ file_arg)
+    Term.(const cmd_coverage $ budget_arg $ integer_partitions_arg $ file_arg)
 
 let run_cmd =
   Cmd.v
