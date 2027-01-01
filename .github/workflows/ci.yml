@@ -59,7 +59,7 @@ jobs:
 
       - name: Verify reproducible standalone coverage source package
         run: opam exec -- bash study/coverage/verify-package.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: glyph-coverage-study-source
           path: dist/glyph-coverage-study-source.tar.gz
@@ -67,7 +67,7 @@ jobs:
 
       - name: Verify full compiler source archive from a relocated checkout
         run: opam exec -- bash scripts/verify_compiler_package.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: glyph-compiler-source
           path: dist/glyph-compiler-source.tar.gz
