@@ -34,7 +34,7 @@ jobs:
           python3 -m http.server 8173 --directory build-demo >/tmp/glyph-pages.log 2>&1 &
           for n in $(seq 1 20); do curl -fsS http://localhost:8173/ >/dev/null && break; sleep 1; done
           node pages-demo/check.mjs build-demo/capture.json http://localhost:8173/
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         if: github.event_name == 'push'
         with:
           path: build-demo
